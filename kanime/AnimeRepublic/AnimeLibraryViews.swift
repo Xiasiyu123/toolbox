@@ -993,6 +993,16 @@ final class AnimeLocalPlayerViewModel: ObservableObject {
         options.asynchronousDecompression = true
         options.preferredForwardBufferDuration = 5
         options.maxBufferDuration = 60
+        // 跳片头直接从片头结束位置起播（startPlayTime 在解码前定位），
+        // 不再先播片头再 seek——seek 会清空画面等关键帧，出现一段黑屏
+        if skipIntroEnd > 1 {
+            options.startPlayTime = skipIntroEnd
+            currentTime = skipIntroEnd
+            didSkipIntro = true
+            showSkipToast("已跳过片头")
+        }
+        // 非精确 seek：落到附近关键帧即可，出画更快（默认已是 false，写明防版本变更）
+        options.isAccurateSeek = false
         let ks = KSMEPlayer(url: url, options: options)
         ks.delegate = ksDelegate
         ks.contentMode = aspectMode.contentMode

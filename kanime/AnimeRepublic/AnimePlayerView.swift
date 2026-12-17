@@ -896,7 +896,21 @@ final class AnimePlayerViewModel: ObservableObject {
                     options.asynchronousDecompression = true
                     options.preferredForwardBufferDuration = 5
                     options.maxBufferDuration = 60
-                    options.startPlayTime = resume > 1.5 ? resume : 0
+                    // 跳片头直接从片头结束位置起播（startPlayTime 在解码前定位），
+                    // 不再先播片头再 seek——seek 会清空画面等关键帧，出现一段黑屏
+                    let startAt: Double
+                    if resume > 1.5 {
+                        startAt = resume
+                    } else if self.skipIntroEnd > 1 {
+                        startAt = self.skipIntroEnd
+                        self.didSkipIntro = true
+                        self.showSkipToast("已跳过片头")
+                    } else {
+                        startAt = 0
+                    }
+                    options.startPlayTime = startAt
+                    // 非精确 seek：落到附近关键帧即可，出画更快（默认已是 false，写明防版本变更）
+                    options.isAccurateSeek = false
                     options.startPlayRate = Float(self.speed)
                     let ks = KSMEPlayer(url: url, options: options)
                     ks.delegate = self.ksDelegate
@@ -916,7 +930,7 @@ final class AnimePlayerViewModel: ObservableObject {
                     ks.playbackRate = Float(self.speed)
                     ks.play()
                     self.isPlaying = true
-                    if resume > 1.5 { self.currentTime = resume }
+                    if startAt > 0 { self.currentTime = startAt }
                 }
             } catch {
                 await MainActor.run {
