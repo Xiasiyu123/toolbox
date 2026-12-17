@@ -15,9 +15,9 @@ Kan 自用的两个软件放在同一个仓库里，分别编译、分别安装�
 
 ## 2. Coda（音乐，`coda/`）
 
-来源：开源项目 [Wow-CaiCai/Coda](https://github.com/Wow-CaiCai/Coda)，原始链接：https://github.com/Wow-CaiCai/Coda ，许可证 AGPL-3.0-or-later。注：Kan 上传的 Coda 1.2.1 IPA 未放入本仓库（第三方二进制不上传），其对应源码来源仍在核实中；本目录目前引用官方源码（Actions 编译时自动克隆固定版本），不存放 IPA 二进制，核实后再按 1.2.1 对应源码更新。
+来源：[91vrvd/Coda](https://github.com/91vrvd/Coda) v1.2.1 增强版（复刻增强自 [Wow-CaiCai/Coda](https://github.com/Wow-CaiCai/Coda)），原始链接：https://github.com/91vrvd/Coda ，许可证 AGPL-3.0-or-later。本仓库不存放 Coda 的 IPA/二进制；Actions 编译时自动克隆 v1.2.1 标签源码编译 Mac 通用包。
 
-音乐软件，iPhone/iPad + Mac 原生 SwiftUI 客户端（不是 Catalyst 移植，官方本身就有 Mac 版）：
+音乐软件，iPhone/iPad + Mac 原生 SwiftUI 客户端（不是 Catalyst 移植，源码本身支持 Mac）：
 - 网易云、QQ、酷狗、汽水、波点多平台一个入口搜索/收藏/播放，灰歌自动换源
 - 逐字同步歌词、翻译/罗马音、动态封面、插件系统（设置里装插件后才能搜播在线内容）
 - 系统要求：macOS 15+（Intel 与 Apple 芯片通用包）、iOS/iPadOS 16+
