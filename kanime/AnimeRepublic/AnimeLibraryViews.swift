@@ -891,7 +891,8 @@ struct AnimeDownloadsView: View {
                 Text("「\(groupToDelete ?? "")」的全部已下载集数将被删除，无法恢复。")
             }
             .fullScreenCover(item: $playing) { file in
-                AnimeLocalPlayerView(file: file)
+                AnimeLocalPlayerView(file: file,
+                                     siblings: groups.first { $0.anime == file.animeName }?.files ?? [file])
             }
             .onAppear { downloads.refresh() }
         }
@@ -912,7 +913,19 @@ final class AnimeLocalPlayerViewModel: ObservableObject {
     @Published var speed: Double = 1.0
     @Published var aspectMode: VideoAspectMode = .saved
     @Published var errorText: String?
+    @Published var controlsVisible = true
+    @Published var currentName = ""
+    @Published var skipIntroEnd: Double = 0
+    @Published var skipOutroSeconds: Double = 0
+    @Published var skipToast: String?
     private var tickTimer: Timer?
+    private var lastInteraction = Date()
+    private var siblings: [DownloadedFile] = []
+    private var currentIndex = 0
+    private var animeName = ""
+    private var didSkipIntro = false
+    private var didSkipOutro = false
+    private var toastWork: DispatchWorkItem?
 
     init() {
         containerView.backgroundColor = .black
@@ -926,6 +939,7 @@ final class AnimeLocalPlayerViewModel: ObservableObject {
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 self.isPlaying = false
+                self.controlsVisible = true
                 if error != nil { self.errorText = "这个文件播放失败，可能已损坏，请删除后重新下载。" }
             }
         }
@@ -939,13 +953,34 @@ final class AnimeLocalPlayerViewModel: ObservableObject {
                 guard let self, let ks = self.ksPlayer else { return }
                 if ks.currentPlaybackTime.isFinite { self.currentTime = ks.currentPlaybackTime }
                 if ks.duration.isFinite, ks.duration > 0 { self.duration = ks.duration }
+                self.checkAutoSkip()
+                self.hideTick()
             }
         }
     }
 
     // deinit 是非隔离上下文，不能调用 @MainActor 的 stop()；离开页面时 onDisappear 已调用 stop()
 
-    func start(url: URL) {
+    func start(file: DownloadedFile, siblings: [DownloadedFile]) {
+        self.siblings = siblings
+        currentIndex = siblings.firstIndex(of: file) ?? 0
+        playCurrent()
+    }
+
+    private func playCurrent() {
+        guard siblings.indices.contains(currentIndex) else { return }
+        let file = siblings[currentIndex]
+        let url = file.url
+        currentName = file.name
+        animeName = file.animeName
+        loadSkipSettings()
+        didSkipIntro = false
+        didSkipOutro = false
+        currentTime = 0
+        duration = 0
+        errorText = nil
+        controlsVisible = true
+        lastInteraction = Date()
         // 先停旧实例再建新的，避免重复进入时两个播放器叠加出声；回调/timer 一并重装
         ksPlayer?.pause()
         ksPlayer?.shutdown()
@@ -994,6 +1029,142 @@ final class AnimeLocalPlayerViewModel: ObservableObject {
             ksPlayer?.play()
         }
         isPlaying.toggle()
+        bumpInteraction()
+        if !isPlaying { controlsVisible = true }
+    }
+
+    // MARK: 控制条自动隐藏（与在线播放一致：播放中无操作约 3 秒淡出，点屏幕唤出）
+
+    func bumpInteraction() {
+        lastInteraction = Date()
+        if !controlsVisible {
+            withAnimation(.easeInOut(duration: 0.18)) { controlsVisible = true }
+        }
+    }
+
+    func toggleControls() {
+        withAnimation(.easeInOut(duration: 0.18)) {
+            controlsVisible.toggle()
+            lastInteraction = Date()
+        }
+    }
+
+    private func hideTick() {
+        guard isPlaying, controlsVisible else { return }
+        if Date().timeIntervalSince(lastInteraction) > 3 {
+            withAnimation(.easeInOut(duration: 0.2)) { controlsVisible = false }
+        }
+    }
+
+    // MARK: 跳过片头片尾（与在线共用 skipSettingsByAnime.v1）
+
+    private static let skipStoreKey = "skipSettingsByAnime.v1"
+
+    /// 在线按 animeId 存、离线只有剧名：先用收藏/历史按剧名对出 animeId，
+    /// 对不上就用 name:剧名 键（在线保存时也同步写这个键，两边互通）
+    private func skipKeys() -> [String] {
+        var keys = ["name:" + animeName]
+        let defaults = UserDefaults.standard
+        if let data = defaults.data(forKey: "anime.history.v1"),
+           let list = try? JSONDecoder().decode([WatchRecord].self, from: data),
+           let hit = list.first(where: { $0.name == animeName }) {
+            keys.insert(hit.animeId, at: 0)
+        } else if let data = defaults.data(forKey: "anime.favorites.v1"),
+                  let list = try? JSONDecoder().decode([FavAnime].self, from: data),
+                  let hit = list.first(where: { $0.name == animeName }) {
+            keys.insert(hit.id, at: 0)
+        }
+        return keys
+    }
+
+    private func loadSkipSettings() {
+        let dict = UserDefaults.standard.dictionary(forKey: Self.skipStoreKey) as? [String: [Double]] ?? [:]
+        var v: [Double] = []
+        for key in skipKeys() {
+            if let hit = dict[key] { v = hit; break }
+        }
+        skipIntroEnd = v.count > 0 ? v[0] : 0
+        skipOutroSeconds = v.count > 1 ? v[1] : 0
+    }
+
+    private func saveSkipSettings() {
+        var dict = UserDefaults.standard.dictionary(forKey: Self.skipStoreKey) as? [String: [Double]] ?? [:]
+        for key in skipKeys() {
+            if skipIntroEnd <= 0 && skipOutroSeconds <= 0 {
+                dict.removeValue(forKey: key)
+            } else {
+                dict[key] = [skipIntroEnd, skipOutroSeconds]
+            }
+        }
+        UserDefaults.standard.set(dict, forKey: Self.skipStoreKey)
+        NotificationCenter.default.post(name: Notification.Name("AnimeSkipSettingsChanged"), object: nil)
+    }
+
+    func setIntroEndHere() {
+        guard currentTime > 1 else { showSkipToast("先拖到片头结束处再点"); return }
+        skipIntroEnd = currentTime
+        didSkipIntro = true
+        saveSkipSettings()
+        showSkipToast("已记住：本剧片头跳到 \(Self.timeText(currentTime))")
+    }
+
+    func setOutroStartHere() {
+        guard duration > 0, currentTime > 1, currentTime < duration - 1 else {
+            showSkipToast("先拖到片尾开始处再点"); return
+        }
+        skipOutroSeconds = duration - currentTime
+        didSkipOutro = true
+        saveSkipSettings()
+        showSkipToast("已记住：本剧跳过最后 \(Int(skipOutroSeconds)) 秒片尾")
+    }
+
+    func clearSkipSettings() {
+        skipIntroEnd = 0
+        skipOutroSeconds = 0
+        saveSkipSettings()
+        showSkipToast("已清除本剧跳过设置")
+    }
+
+    private func showSkipToast(_ text: String) {
+        skipToast = text
+        toastWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in self?.skipToast = nil }
+        toastWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.0, execute: work)
+    }
+
+    private static func timeText(_ seconds: Double) -> String {
+        let total = max(Int(seconds), 0)
+        return String(format: "%d:%02d", total / 60, total % 60)
+    }
+
+    private func checkAutoSkip() {
+        guard duration > 0, isPlaying else { return }
+        if !didSkipIntro, skipIntroEnd > 1 {
+            didSkipIntro = true
+            if currentTime < skipIntroEnd {
+                seek(to: skipIntroEnd)
+                showSkipToast("已跳过片头")
+                return
+            }
+        }
+        if !didSkipOutro, skipOutroSeconds > 0,
+           duration > skipOutroSeconds + 60,
+           currentTime >= duration - skipOutroSeconds,
+           currentTime < duration - 1 {
+            didSkipOutro = true
+            if currentIndex + 1 < siblings.count {
+                showSkipToast("已跳过片尾，播放下一集")
+                currentIndex += 1
+                playCurrent()
+            } else {
+                // 离线列表里没有下一集就停在片尾开始处
+                ksPlayer?.pause()
+                isPlaying = false
+                controlsVisible = true
+                showSkipToast("已跳过片尾（没有下一集）")
+            }
+        }
     }
 
     func seek(to value: Double) {
@@ -1025,6 +1196,7 @@ final class AnimeLocalPlayerViewModel: ObservableObject {
 
 struct AnimeLocalPlayerView: View {
     let file: DownloadedFile
+    var siblings: [DownloadedFile] = []
     @StateObject private var vm = AnimeLocalPlayerViewModel()
     @Environment(\.dismiss) private var dismiss
     @State private var scrubbing = false
@@ -1035,6 +1207,11 @@ struct AnimeLocalPlayerView: View {
             Color.black.ignoresSafeArea()
             LocalPlayerContainer(view: vm.containerView)
                 .ignoresSafeArea()
+            // 点击切控制条（与在线播放一致）
+            Color.clear
+                .contentShape(Rectangle())
+                .ignoresSafeArea()
+                .onTapGesture { vm.toggleControls() }
             VStack {
                 HStack {
                     Button {
@@ -1047,7 +1224,7 @@ struct AnimeLocalPlayerView: View {
                             .frame(width: 38, height: 38)
                             .background(Color.white.opacity(0.14), in: Circle())
                     }
-                    Text(file.name)
+                    Text(vm.currentName.isEmpty ? file.name : vm.currentName)
                         .font(.system(size: 14, weight: .semibold))
                         .foregroundStyle(.white)
                         .lineLimit(1)
@@ -1076,6 +1253,7 @@ struct AnimeLocalPlayerView: View {
                         set: { scrubValue = $0 }
                     ), in: 0...max(vm.duration, 1)) { editing in
                         scrubbing = editing
+                        vm.bumpInteraction()
                         if !editing { vm.seek(to: scrubValue) }
                     }
                     .tint(AnimeColor.green)
@@ -1083,8 +1261,47 @@ struct AnimeLocalPlayerView: View {
                         .font(.system(size: 12, design: .monospaced))
                         .foregroundStyle(.white.opacity(0.85))
                     Menu {
+                        Button {
+                            vm.setIntroEndHere()
+                            vm.bumpInteraction()
+                        } label: {
+                            Label("当前位置设为片头结束", systemImage: "forward.end.alt.fill")
+                        }
+                        Button {
+                            vm.setOutroStartHere()
+                            vm.bumpInteraction()
+                        } label: {
+                            Label("当前位置设为片尾开始", systemImage: "backward.end.alt.fill")
+                        }
+                        if vm.skipIntroEnd > 0 || vm.skipOutroSeconds > 0 {
+                            Divider()
+                            if vm.skipIntroEnd > 0 {
+                                Text("片头跳到 \(timeText(vm.skipIntroEnd))")
+                            }
+                            if vm.skipOutroSeconds > 0 {
+                                Text("跳过最后 \(Int(vm.skipOutroSeconds)) 秒片尾")
+                            }
+                            Button(role: .destructive) {
+                                vm.clearSkipSettings()
+                                vm.bumpInteraction()
+                            } label: {
+                                Label("清除本剧跳过设置", systemImage: "trash")
+                            }
+                        }
+                    } label: {
+                        Text(vm.skipIntroEnd > 0 || vm.skipOutroSeconds > 0 ? "跳过✓" : "跳过")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 10)
+                            .frame(height: 34)
+                            .background(Color.white.opacity(0.14), in: Capsule())
+                    }
+                    Menu {
                         ForEach([0.5, 0.75, 1.0, 1.25, 1.5, 2.0], id: \.self) { s in
-                            Button("\(s == 1.0 ? "1x" : String(format: "%gx", s))") { vm.setSpeed(s) }
+                            Button("\(s == 1.0 ? "1x" : String(format: "%gx", s))") {
+                                vm.setSpeed(s)
+                                vm.bumpInteraction()
+                            }
                         }
                     } label: {
                         Text(vm.speed == 1.0 ? "1x" : String(format: "%gx", vm.speed))
@@ -1094,7 +1311,10 @@ struct AnimeLocalPlayerView: View {
                             .frame(height: 34)
                             .background(Color.white.opacity(0.14), in: Capsule())
                     }
-                    Button { vm.cycleAspectMode() } label: {
+                    Button {
+                        vm.cycleAspectMode()
+                        vm.bumpInteraction()
+                    } label: {
                         Image(systemName: vm.aspectMode.icon)
                             .font(.system(size: 13, weight: .semibold))
                             .foregroundStyle(.white)
@@ -1107,8 +1327,24 @@ struct AnimeLocalPlayerView: View {
                 .padding(.horizontal, 16)
                 .padding(.bottom, 18)
             }
+            .opacity(vm.controlsVisible ? 1 : 0)
+            .animation(.easeInOut(duration: 0.2), value: vm.controlsVisible)
+            .allowsHitTesting(vm.controlsVisible)
+            if let toast = vm.skipToast {
+                VStack {
+                    Spacer()
+                    Text(toast)
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 8)
+                        .background(Color.black.opacity(0.55), in: Capsule())
+                        .padding(.bottom, 84)
+                }
+                .allowsHitTesting(false)
+            }
         }
-        .onAppear { vm.start(url: file.url) }
+        .onAppear { vm.start(file: file, siblings: siblings.isEmpty ? [file] : siblings) }
         .onDisappear { vm.stop() }
     }
 

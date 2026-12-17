@@ -556,7 +556,7 @@ final class AnimePlayerViewModel: ObservableObject {
     init(request: PlayRequest) {
         self.request = request
         self.currentIndex = request.startIndex
-        let saved = Self.loadSkipSettings(animeId: request.animeId)
+        let saved = Self.loadSkipSettings(animeId: request.animeId, animeName: request.animeName)
         self.skipIntroEnd = saved.intro
         self.skipOutroSeconds = saved.outro
         containerView.backgroundColor = .black
@@ -721,9 +721,10 @@ final class AnimePlayerViewModel: ObservableObject {
 
     private static let skipStoreKey = "skipSettingsByAnime.v1"
 
-    private static func loadSkipSettings(animeId: String) -> (intro: Double, outro: Double) {
+    private static func loadSkipSettings(animeId: String, animeName: String = "") -> (intro: Double, outro: Double) {
         let dict = UserDefaults.standard.dictionary(forKey: skipStoreKey) as? [String: [Double]] ?? [:]
-        let v = dict[animeId] ?? []
+        // 离线页按剧名存的设置也认（name:剧名），在线离线共用一份
+        let v = dict[animeId] ?? dict["name:" + animeName] ?? []
         return (v.count > 0 ? v[0] : 0, v.count > 1 ? v[1] : 0)
     }
 
@@ -731,8 +732,11 @@ final class AnimePlayerViewModel: ObservableObject {
         var dict = UserDefaults.standard.dictionary(forKey: Self.skipStoreKey) as? [String: [Double]] ?? [:]
         if skipIntroEnd <= 0 && skipOutroSeconds <= 0 {
             dict.removeValue(forKey: request.animeId)
+            dict.removeValue(forKey: "name:" + request.animeName)
         } else {
             dict[request.animeId] = [skipIntroEnd, skipOutroSeconds]
+            // 同步一份剧名键，离线缓存页只有剧名、没有 animeId，靠它匹配
+            dict["name:" + request.animeName] = [skipIntroEnd, skipOutroSeconds]
         }
         UserDefaults.standard.set(dict, forKey: Self.skipStoreKey)
         NotificationCenter.default.post(name: Notification.Name("AnimeSkipSettingsChanged"), object: nil)
