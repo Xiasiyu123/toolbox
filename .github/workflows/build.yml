@@ -1,0 +1,48 @@
+name: 编译工具箱（kanime + Coda）
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 编译 kanime iOS 版（未签名 IPA）
+        working-directory: kanime
+        run: bash build.sh
+
+      - name: 编译 kanime Mac 版（DMG）
+        working-directory: kanime
+        run: bash build-mac.sh
+
+      - name: 上传 kanime 产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: kanime-iOS-Mac
+          path: |
+            kanime/AnimeRepublic-unsigned.ipa
+            kanime/AnimeRepublic-Mac.dmg
+
+      - name: 拉取 Coda 增强版源码 91vrvd/Coda（固定 v1.2.1）
+        run: |
+          rm -rf coda-src
+          git clone --depth 1 --branch v1.2.1 https://github.com/91vrvd/Coda.git coda-src
+
+      - name: 编译 Coda Mac 版（通用包 arm64 + x86_64）
+        working-directory: coda-src
+        env:
+          DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+        run: |
+          if [ -d "$DEVELOPER_DIR" ]; then export DEVELOPER_DIR; else unset DEVELOPER_DIR; fi
+          MARKETING_VERSION="1.2.1" BUILD_NUMBER="121" ARCHES="arm64 x86_64" Scripts/build-app.sh release
+          cd .build/app && zip -qry "$GITHUB_WORKSPACE/Coda-Mac.zip" Coda.app
+
+      - name: 上传 Coda 产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: Coda-Mac
+          path: Coda-Mac.zip
