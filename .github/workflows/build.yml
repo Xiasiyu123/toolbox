@@ -5,6 +5,9 @@ on:
     branches: [ main ]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: macos-26
@@ -46,3 +49,13 @@ jobs:
         with:
           name: Coda-Mac
           path: Coda-Mac.zip
+
+      - name: 更新主页下载（latest）
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp kanime/AnimeRepublic-unsigned.ipa kanime-iOS.ipa
+          cp kanime/AnimeRepublic-Mac.dmg kanime-Mac.dmg
+          cp Coda-Mac.zip Coda-Mac-1.2.1-toolbox.zip
+          gh release view latest >/dev/null 2>&1 || gh release create latest --title "工具箱最新版（kanime + Coda）" --notes "每次编译自动更新"
+          gh release upload latest kanime-iOS.ipa kanime-Mac.dmg Coda-Mac-1.2.1-toolbox.zip --clobber
