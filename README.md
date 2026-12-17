@@ -2,6 +2,15 @@
 
 Kan 自用的两个软件放在同一个仓库里，分别编译、分别安装（两个独立 App，不能合并成一个二进制）。
 
+## ⬇️ 安装包下载（点开直接下）
+
+| 软件 | iOS 版 | Mac 版 |
+|---|---|---|
+| **kanime**（追漫） | [kanime-iOS.ipa](https://github.com/Xiasiyu123/toolbox/releases/download/v1.0/kanime-iOS.ipa) | [kanime-Mac.dmg](https://github.com/Xiasiyu123/toolbox/releases/download/v1.0/kanime-Mac.dmg) |
+| **Coda 1.2.1**（音乐） | [Coda-1.2.1-iOS.ipa](https://github.com/Xiasiyu123/toolbox/releases/download/v1.0/Coda-1.2.1-iOS.ipa) | [Coda-Mac-1.2.1-toolbox.zip](https://github.com/Xiasiyu123/toolbox/releases/download/v1.0/Coda-Mac-1.2.1-toolbox.zip) |
+
+iOS 版是未签名 IPA，需自签安装；Mac 版拖到应用程序，被拦就右键解除拦截。全部版本见 [Releases](https://github.com/Xiasiyu123/toolbox/releases)。
+
 ## 1. kanime（动漫，`kanime/`）
 
 来源：基于开源项目 [004124/AnimeRepublic](https://github.com/004124/AnimeRepublic) 修改，原始链接：https://github.com/004124/AnimeRepublic
