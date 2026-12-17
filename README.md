@@ -6,8 +6,8 @@ Kan 自用的两个软件放在同一个仓库里，分别编译、分别安装�
 
 | 软件 | iOS 版 | Mac 版 |
 |---|---|---|
-| **kanime**（追漫） | [kanime-iOS.ipa](https://github.com/Xiasiyu123/toolbox/releases/download/v1.0/kanime-iOS.ipa) | [kanime-Mac.dmg](https://github.com/Xiasiyu123/toolbox/releases/download/v1.0/kanime-Mac.dmg) |
-| **Coda 1.2.1**（音乐） | [Coda-1.2.1-iOS.ipa](https://github.com/Xiasiyu123/toolbox/releases/download/v1.0/Coda-1.2.1-iOS.ipa) | [Coda-Mac-1.2.1-toolbox.zip](https://github.com/Xiasiyu123/toolbox/releases/download/v1.0/Coda-Mac-1.2.1-toolbox.zip) |
+| **kanime**（追漫） | [kanime-iOS.ipa](https://github.com/Xiasiyu123/toolbox/releases/download/latest/kanime-iOS.ipa) | [kanime-Mac.dmg](https://github.com/Xiasiyu123/toolbox/releases/download/latest/kanime-Mac.dmg) |
+| **Coda 1.2.1**（音乐） | [Coda-1.2.1-iOS.ipa](https://github.com/Xiasiyu123/toolbox/releases/download/latest/Coda-1.2.1-iOS.ipa) | [Coda-Mac-1.2.1-toolbox.zip](https://github.com/Xiasiyu123/toolbox/releases/download/latest/Coda-Mac-1.2.1-toolbox.zip) |
 
 iOS 版是未签名 IPA，需自签安装；Mac 版拖到应用程序，被拦就右键解除拦截。全部版本见 [Releases](https://github.com/Xiasiyu123/toolbox/releases)。
 
