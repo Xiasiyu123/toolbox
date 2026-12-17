@@ -1,0 +1,6 @@
+.DS_Store
+*.ipa
+*.dmg
+kanime/build/
+kanime/build-mac/
+coda/.build/

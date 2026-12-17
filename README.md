@@ -1,0 +1,32 @@
+# 工具箱
+
+Kan 自用的两个软件放在同一个仓库里，分别编译、分别安装（两个独立 App，不能合并成一个二进制）。
+
+## 1. kanime（动漫，`kanime/`）
+
+来源：基于开源项目 [004124/AnimeRepublic](https://github.com/004124/AnimeRepublic) 修改，原始链接：https://github.com/004124/AnimeRepublic
+
+追漫软件，iOS + Mac（Mac Catalyst，Intel 可用）：
+- 分类浏览、搜索、多线路多画质、在线播放（KSPlayer/FFmpeg 内核，H265 能放）
+- 按剧记忆跳过片头片尾、弹幕（三行不重叠）、画面适应/铺满/拉伸
+- 批量下载、离线缓存按剧分组、同时下 3 集、断点续传、线路测速换线
+- 收藏/播放进度/跳过设置用 GitHub 私有 Gist 同步
+- iOS 未签名 IPA 需自签；Mac 版 DMG 拖到应用程序即可
+
+## 2. Coda（音乐，`coda/`）
+
+来源：开源项目 [Wow-CaiCai/Coda](https://github.com/Wow-CaiCai/Coda)，原始链接：https://github.com/Wow-CaiCai/Coda ，许可证 AGPL-3.0-or-later。注：Kan 上传的 Coda 1.2.1 IPA 未放入本仓库（第三方二进制不上传），其对应源码来源仍在核实中；本目录目前引用官方源码（Actions 编译时自动克隆固定版本），不存放 IPA 二进制，核实后再按 1.2.1 对应源码更新。
+
+音乐软件，iPhone/iPad + Mac 原生 SwiftUI 客户端（不是 Catalyst 移植，官方本身就有 Mac 版）：
+- 网易云、QQ、酷狗、汽水、波点多平台一个入口搜索/收藏/播放，灰歌自动换源
+- 逐字同步歌词、翻译/罗马音、动态封面、插件系统（设置里装插件后才能搜播在线内容）
+- 系统要求：macOS 15+（Intel 与 Apple 芯片通用包）、iOS/iPadOS 16+
+- Mac 版 ad-hoc 签名未公证，首次打开需在「系统设置 › 隐私与安全性」允许，或右键解除拦截
+
+## 编译
+
+推到 GitHub 后 Actions 自动编译，产物在 Actions 运行页的 Artifacts 里下载：
+- `kanime-iOS-Mac`：kanime 未签名 IPA + Mac DMG
+- `Coda-Mac`：Coda Mac 通用包（arm64 + x86_64）
+
+本地编译：kanime 进 `kanime/` 跑 `bash build.sh`（iOS）或 `bash build-mac.sh`（Mac）；Coda 克隆 91vrvd/Coda v1.2.1 后跑 `make app`。
