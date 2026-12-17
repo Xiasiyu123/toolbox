@@ -1052,6 +1052,11 @@ final class AnimeLocalPlayerViewModel: ObservableObject {
         }
     }
 
+    /// 手势滑动时只重置自动隐藏计时，不把控制条唤出来
+    func noteInteraction() {
+        lastInteraction = Date()
+    }
+
     func toggleControls() {
         withAnimation(.easeInOut(duration: 0.18)) {
             controlsVisible.toggle()
@@ -1217,11 +1222,13 @@ struct AnimeLocalPlayerView: View {
             Color.black.ignoresSafeArea()
             LocalPlayerContainer(view: vm.containerView)
                 .ignoresSafeArea()
-            // 点击切控制条（与在线播放一致）
-            Color.clear
-                .contentShape(Rectangle())
+            // 点击切控制条 + 滑动手势（横滑快进快退、左亮度右音量，与在线一致）
+            PlayerGestureOverlay(currentTime: vm.currentTime,
+                                 duration: vm.duration,
+                                 onTap: { vm.toggleControls() },
+                                 onSeek: { vm.seek(to: $0) },
+                                 onInteraction: { vm.noteInteraction() })
                 .ignoresSafeArea()
-                .onTapGesture { vm.toggleControls() }
             VStack {
                 HStack {
                     Button {

@@ -4,6 +4,9 @@ import AVKit
 import UIKit
 import CommonCrypto
 import KSPlayer
+#if os(iOS)
+import MediaPlayer
+#endif
 
 struct PlayRequest: Identifiable, Hashable {
     let id = UUID()
@@ -787,6 +790,11 @@ final class AnimePlayerViewModel: ObservableObject {
         if !controlsVisible {
             withAnimation(.easeInOut(duration: 0.18)) { controlsVisible = true }
         }
+    }
+
+    /// 手势滑动时只重置自动隐藏计时，不把控制条唤出来
+    func noteInteraction() {
+        lastInteraction = Date()
     }
 
     func toggleControls() {
@@ -1794,6 +1802,165 @@ struct DanmakuOverlay: View {
     }
 }
 
+
+// MARK: - 播放手势层（在线/离线共用）
+// 点按：显隐控制条；横滑：快进快退（松手 seek）；左半屏上下滑：亮度；右半屏上下滑：音量
+
+#if os(iOS)
+/// 系统音量：隐藏 MPVolumeView 的 slider 设值（标准做法，不弹系统音量条）
+@MainActor
+enum SystemVolume {
+    private static var volumeView: MPVolumeView?
+
+    private static var slider: UISlider? {
+        if volumeView == nil {
+            let view = MPVolumeView(frame: CGRect(x: -100, y: -100, width: 1, height: 1))
+            view.alpha = 0.01
+            view.isUserInteractionEnabled = false
+            if let window = UIApplication.shared.connectedScenes
+                .compactMap({ $0 as? UIWindowScene })
+                .flatMap({ $0.windows })
+                .first(where: { $0.isKeyWindow }) {
+                window.addSubview(view)
+                volumeView = view
+            }
+        }
+        return volumeView?.subviews.compactMap { $0 as? UISlider }.first
+    }
+
+    static var value: Float {
+        AVAudioSession.sharedInstance().outputVolume
+    }
+
+    static func set(_ newValue: Float) {
+        guard let slider else { return }
+        slider.value = min(max(newValue, 0), 1)
+        slider.sendActions(for: .valueChanged)
+    }
+}
+#endif
+
+struct PlayerGestureOverlay: View {
+    let currentTime: Double
+    let duration: Double
+    let onTap: () -> Void
+    let onSeek: (Double) -> Void
+    let onInteraction: () -> Void
+
+    private enum Mode { case undecided, seek, brightness, volume }
+    @State private var mode: Mode = .undecided
+    @State private var startTime: Double = 0
+    @State private var startBrightness: Double = 0.5
+    @State private var startVolume: Double = 0.5
+    @State private var hintIcon = ""
+    @State private var hintText: String?
+    @State private var lastTarget: Double = 0
+
+    var body: some View {
+        GeometryReader { geo in
+            Color.clear
+                .contentShape(Rectangle())
+                .onTapGesture { onTap() }
+                .gesture(
+                    DragGesture(minimumDistance: 14)
+                        .onChanged { value in
+                            onInteraction()
+                            handleChanged(value, size: geo.size)
+                        }
+                        .onEnded { _ in
+                            onInteraction()
+                            handleEnded()
+                        }
+                )
+                .overlay {
+                    if let hintText {
+                        VStack(spacing: 8) {
+                            Image(systemName: hintIcon)
+                                .font(.system(size: 26, weight: .semibold))
+                            Text(hintText)
+                                .font(.system(size: 15, weight: .semibold, design: .monospaced))
+                        }
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 22)
+                        .padding(.vertical, 16)
+                        .background(.black.opacity(0.55), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        .allowsHitTesting(false)
+                    }
+                }
+        }
+    }
+
+    private func handleChanged(_ value: DragGesture.Value, size: CGSize) {
+        let dx = value.translation.width
+        let dy = value.translation.height
+        if mode == .undecided {
+            // 方向判定：横向为主 seek，纵向为主按起始点左右半屏分亮度/音量，判定后锁定
+            if abs(dx) >= abs(dy) {
+                mode = .seek
+                startTime = currentTime
+            } else if value.startLocation.x < size.width / 2 {
+                mode = .brightness
+                #if os(iOS)
+                startBrightness = Double(UIScreen.main.brightness)
+                #endif
+            } else {
+                mode = .volume
+                #if os(iOS)
+                startVolume = Double(SystemVolume.value)
+                #endif
+            }
+        }
+        switch mode {
+        case .seek:
+            guard duration > 0, size.width > 0 else { return }
+            // 全屏宽滑动 ≈ 90 秒
+            let delta = Double(dx / size.width) * 90
+            let target = min(max(startTime + delta, 0), duration)
+            lastTarget = target
+            hintIcon = delta >= 0 ? "forward.fill" : "backward.fill"
+            let sign = delta >= 0 ? "+" : "-"
+            hintText = "\(sign)\(Int(abs(target - startTime)))秒  \(Self.timeText(target)) / \(Self.timeText(duration))"
+        case .brightness:
+            #if os(iOS)
+            guard size.height > 0 else { return }
+            let level = min(max(startBrightness - Double(dy / size.height), 0.02), 1)
+            UIScreen.main.brightness = CGFloat(level)
+            hintIcon = "sun.max.fill"
+            hintText = "亮度 \(Int(level * 100))%"
+            #else
+            hintIcon = "sun.max.fill"
+            hintText = "Mac 上调不了亮度"
+            #endif
+        case .volume:
+            #if os(iOS)
+            guard size.height > 0 else { return }
+            let level = min(max(startVolume - Double(dy / size.height), 0), 1)
+            SystemVolume.set(Float(level))
+            hintIcon = level == 0 ? "speaker.slash.fill" : "speaker.wave.2.fill"
+            hintText = "音量 \(Int(level * 100))%"
+            #else
+            hintIcon = "speaker.wave.2.fill"
+            hintText = "Mac 上调不了音量"
+            #endif
+        case .undecided:
+            break
+        }
+    }
+
+    private func handleEnded() {
+        if mode == .seek, duration > 0 {
+            onSeek(lastTarget)
+        }
+        mode = .undecided
+        hintText = nil
+    }
+
+    private static func timeText(_ seconds: Double) -> String {
+        let total = max(Int(seconds), 0)
+        return String(format: "%d:%02d", total / 60, total % 60)
+    }
+}
+
 // MARK: - 视频画面 UIView（KSPlayer FFmpeg 内核画面）
 
 struct AnimePlayerSurface: UIViewRepresentable {
@@ -1836,11 +2003,13 @@ struct AnimePlayerView: View {
                     .ignoresSafeArea()
             }
 
-            // 点击切控制条
-            Color.clear
-                .contentShape(Rectangle())
+            // 点击切控制条 + 滑动手势（横滑快进快退、左亮度右音量）
+            PlayerGestureOverlay(currentTime: vm.currentTime,
+                                 duration: vm.duration,
+                                 onTap: { vm.toggleControls() },
+                                 onSeek: { vm.seek(to: $0) },
+                                 onInteraction: { vm.noteInteraction() })
                 .ignoresSafeArea()
-                .onTapGesture { vm.toggleControls() }
 
             if vm.isLoading {
                 VStack(spacing: 10) {
@@ -1882,6 +2051,7 @@ struct AnimePlayerView: View {
 
             controlsOverlay
                 .opacity(vm.controlsVisible || showEpisodes ? 1 : 0)
+                .allowsHitTesting(vm.controlsVisible || showEpisodes)
                 .animation(.easeInOut(duration: 0.2), value: vm.controlsVisible)
 
             if let p = vm.downloadProgress {
