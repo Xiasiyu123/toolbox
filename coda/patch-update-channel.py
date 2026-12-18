@@ -218,7 +218,7 @@ final class UpdaterManager: ObservableObject {
                     RunLog.info(.update, "发现新版本 \\(latest.version)")
                     let alert = NSAlert()
                     alert.messageText = "发现新版本 \\(latest.version)"
-                    alert.informativeText = "当前版本 \\(ReleaseChecker.currentVersion)。\\(latest.notes.isEmpty ? "" : "\n\n更新内容：\\(latest.notes)")\n\n点「下载更新」下载 Mac 版安装包，解压后拖到「应用程序」覆盖即可，数据保留。"
+                    alert.informativeText = "当前版本 \\(ReleaseChecker.currentVersion)。\\(latest.notes.isEmpty ? "" : "\\n\\n更新内容：\\(latest.notes)")\\n\\n点「下载更新」下载 Mac 版安装包，解压后拖到「应用程序」覆盖即可，数据保留。"
                     alert.addButton(withTitle: "下载更新")
                     alert.addButton(withTitle: "稍后")
                     if alert.runModal() == .alertFirstButtonReturn, let url = latest.ipaURL {
