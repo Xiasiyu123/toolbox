@@ -259,7 +259,7 @@ edit("Sources/Coda/Core/AppAboutInfo.swift", [
     ('static let customRepositorySlug = "91vrvd/Coda"',
      'static let customRepositorySlug = "Xiasiyu123/toolbox"'),
     ('static let customEditionBadge = "91vrvd Studio 开源版"',
-     'static let customEditionBadge = "Kan 自用版 · 源自 91vrvd/Coda 增强版"'),
+     'static let customEditionBadge = "github.com/Xiasiyu123/toolbox"'),
     ('var customSponsorURL: URL? { URL(string: "https://ifdian.net/a/\\(Self.customAccountHandle)") }',
      'var customSponsorURL: URL? { nil }'),
     ('var communityURL: URL? { URL(string: "https://t.me/+pn4N_e-CBCZiMTc9") }',
@@ -313,6 +313,21 @@ edit("Sources/Coda/Features/Pages/AboutView.swift", [
             .pageFormNavigationRow()
 """, ""),
 ])
+
+# 设置页赞助行去掉(纯净版 + 增强版两处, Mac/iOS 共用同一 SettingsView)
+_sponsor_row = """            SettingsPageLink(page: .sponsor, title: "赞助支持与专属定制", systemImage: "heart.circle.fill") {
+                Text("爱发电")
+            }
+"""
+edit("Sources/Coda/Features/Pages/SettingsView.swift", [
+    (_sponsor_row, ""),
+    (_sponsor_row, ""),
+    ("    case sponsor\n", ""),
+    ("        case .sponsor: SponsorSupportView()\n", ""),
+])
+# 赞助页文件一并删掉, 全 App 无赞助/爱发电入口
+(root / "Sources/Coda/Features/Pages/SponsorSupportView.swift").unlink()
+print("removed SponsorSupportView.swift")
 
 # 6) 身份配置: 仓库指向 toolbox(Mac Info.plist 的 CodaReleaseRepository)
 edit("Config/AppIdentity.xcconfig", [
