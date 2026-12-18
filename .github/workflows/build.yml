@@ -79,3 +79,14 @@ jobs:
           cp Coda-Mac.zip Coda-Mac-1.2.1-toolbox.zip
           gh release view latest >/dev/null 2>&1 || gh release create latest --title "工具箱最新版（kanime + Coda）" --notes "每次编译自动更新"
           gh release upload latest zhuigeman-iOS.ipa zhuigeman-Mac.dmg Coda-Mac-1.2.1-toolbox.zip Coda-iOS.ipa --clobber
+
+
+      - name: 刷新更新信息 update-notes.json（供 App 多通道检查更新）
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git pull --rebase origin main
+          python3 tools/update-notes.py
+          git add update-notes.json
+          git diff --cached --quiet || git commit -m "刷新 update-notes.json 构建时间 [skip ci]"
+          git push origin HEAD:main || (git pull --rebase origin main && git push origin HEAD:main)
