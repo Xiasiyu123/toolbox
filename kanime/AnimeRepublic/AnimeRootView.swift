@@ -87,7 +87,7 @@ struct AnimeRootView: View {
         }
         .alert(item: $updateInfo) { info in
             Alert(title: Text("有新版本"),
-                  message: Text("新版更新于 \(info.updatedText)。点「下载更新」会打开浏览器下载安装包，下载后用你的证书自签安装即可，数据保留。"),
+                  message: Text("新版更新于 \(info.updatedText)。\(info.notes.isEmpty ? "" : "\n\n更新内容：\(info.notes)")\n\n点「下载更新」会打开浏览器下载安装包，下载后用你的证书自签安装即可，数据保留。"),
                   primaryButton: .default(Text("下载更新")) { UIApplication.shared.open(info.downloadURL) },
                   secondaryButton: .cancel(Text("以后再说")))
         }

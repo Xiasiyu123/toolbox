@@ -48,6 +48,8 @@ enum ReleaseChecker {
         let ipaURL: URL?
         /// Asset upload time on GitHub.
         let updatedAt: Date?
+        /// 本次更新说明(update-notes.json 的 coda 段)。
+        var notes: String = ""
     }
 
     static var currentVersion: String {
@@ -72,7 +74,9 @@ enum ReleaseChecker {
         request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
         request.timeoutInterval = 15
         let (data, response) = try await URLSession.shared.data(for: request)
-        return try parseLatest(data: data, response: response)
+        var release = try parseLatest(data: data, response: response)
+        release.notes = await fetchNotes()
+        return release
     }
 
     static func parseLatest(data: Data, response: URLResponse) throws -> Release {
@@ -94,6 +98,19 @@ enum ReleaseChecker {
             version = "\\(currentVersion)（\\(fmt.string(from: updatedAt)) 更新）"
         }
         return Release(version: version, url: url, ipaURL: assetURL, updatedAt: updatedAt)
+    }
+
+    /// 本次更新说明: toolbox 仓库 update-notes.json 的 coda 段, 取不到为空。
+    static func fetchNotes() async -> String {
+        let url = URL(string: "https://raw.githubusercontent.com/Xiasiyu123/toolbox/main/update-notes.json")!
+        var request = URLRequest(url: url)
+        request.cachePolicy = .reloadIgnoringLocalCacheData
+        request.timeoutInterval = 10
+        guard let (data, _) = try? await URLSession.shared.data(for: request),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let section = obj["coda"] as? [String: Any],
+              let notes = section["notes"] as? String else { return "" }
+        return notes
     }
 
     /// 附件比本机构建新(留 1 小时容差, 避免同版附件上传晚于编译误报)。
@@ -146,6 +163,13 @@ edit("Sources/Coda/Features/Pages/IOSUpdater.swift", [
      "if ReleaseChecker.hasUpdate(latest) {"),
     ('pendingDownloadFilename = "Coda-\\(release.version).ipa"',
      'pendingDownloadFilename = "Coda-iOS.ipa"'),
+    ('''                Text("已装 TrollStore（巨魔）将自动安装；否则用「下载 IPA」手动侧载")''',
+     '''                if !release.notes.isEmpty {
+                    Text("更新内容：\\(release.notes)")
+                        .font(Theme.Typography.caption).foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                }
+                Text("已装 TrollStore（巨魔）将自动安装；否则用「下载 IPA」手动侧载")'''),
 ])
 
 # 3) Mac 更新器: 不用 Sparkle, 同一套 GitHub 检查 + 弹窗下载
@@ -194,7 +218,7 @@ final class UpdaterManager: ObservableObject {
                     RunLog.info(.update, "发现新版本 \\(latest.version)")
                     let alert = NSAlert()
                     alert.messageText = "发现新版本 \\(latest.version)"
-                    alert.informativeText = "当前版本 \\(ReleaseChecker.currentVersion)。点「下载更新」下载 Mac 版安装包，解压后拖到「应用程序」覆盖即可，数据保留。"
+                    alert.informativeText = "当前版本 \\(ReleaseChecker.currentVersion)。\\(latest.notes.isEmpty ? "" : "\n\n更新内容：\\(latest.notes)")\n\n点「下载更新」下载 Mac 版安装包，解压后拖到「应用程序」覆盖即可，数据保留。"
                     alert.addButton(withTitle: "下载更新")
                     alert.addButton(withTitle: "稍后")
                     if alert.runModal() == .alertFirstButtonReturn, let url = latest.ipaURL {

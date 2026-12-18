@@ -577,7 +577,7 @@ struct AnimeSettingsView: View {
         }
         .alert(item: $updateInfo) { info in
             Alert(title: Text("有新版本"),
-                  message: Text("新版更新于 \(info.updatedText)。点「下载更新」会打开浏览器下载安装包，下载后用你的证书自签安装即可，数据保留。"),
+                  message: Text("新版更新于 \(info.updatedText)。\(info.notes.isEmpty ? "" : "\n\n更新内容：\(info.notes)")\n\n点「下载更新」会打开浏览器下载安装包，下载后用你的证书自签安装即可，数据保留。"),
                   primaryButton: .default(Text("下载更新")) { UIApplication.shared.open(info.downloadURL) },
                   secondaryButton: .cancel(Text("以后再说")))
         }
@@ -1391,6 +1391,7 @@ struct AnimeUpdateInfo: Identifiable {
     let id = UUID()
     let updatedAt: Date
     let downloadURL: URL
+    var notes: String = ""
 
     var updatedText: String {
         let f = DateFormatter()
@@ -1443,7 +1444,20 @@ enum AnimeUpdateChecker {
         if let build = buildDate, updatedAt <= build.addingTimeInterval(3600) {
             return nil
         }
-        return AnimeUpdateInfo(updatedAt: updatedAt, downloadURL: url)
+        return AnimeUpdateInfo(updatedAt: updatedAt, downloadURL: url, notes: await fetchNotes())
+    }
+
+    /// 本次更新说明: toolbox 仓库 update-notes.json 的 zhuigeman 段, 取不到为空
+    static func fetchNotes() async -> String {
+        let url = URL(string: "https://raw.githubusercontent.com/Xiasiyu123/toolbox/main/update-notes.json")!
+        var req = URLRequest(url: url)
+        req.cachePolicy = .reloadIgnoringLocalCacheData
+        req.timeoutInterval = 10
+        guard let (data, _) = try? await URLSession.shared.data(for: req),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let section = obj["zhuigeman"] as? [String: Any],
+              let notes = section["notes"] as? String else { return "" }
+        return notes
     }
 
     /// 启动自动检查：每天最多一次，有新版才返回
