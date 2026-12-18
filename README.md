@@ -1,18 +1,17 @@
 # 工具箱
 
-Kan 自用的软件放在同一个仓库里，分别安装。kanime 与 Coda 分别编译（两个独立 App，不能合并成一个二进制），栗子漫画为官方版 IPA 安装包。
+Kan 自用的两个软件放在同一个仓库里，分别编译、分别安装（两个独立 App，不能合并成一个二进制）。
 
 ## ⬇️ 安装包下载（点开直接下）
 
 | 软件 | iOS 版 | Mac 版 |
 |---|---|---|
-| **kanime**（追漫） | [kanime-iOS.ipa](https://github.com/Xiasiyu123/toolbox/releases/download/latest/kanime-iOS.ipa) | [kanime-Mac.dmg](https://github.com/Xiasiyu123/toolbox/releases/download/latest/kanime-Mac.dmg) |
+| **追个漫**（追漫） | [zhuigeman-iOS.ipa](https://github.com/Xiasiyu123/toolbox/releases/download/latest/zhuigeman-iOS.ipa) | [zhuigeman-Mac.dmg](https://github.com/Xiasiyu123/toolbox/releases/download/latest/zhuigeman-Mac.dmg) |
 | **Coda 1.2.1**（音乐） | [Coda-1.2.1-iOS.ipa](https://github.com/Xiasiyu123/toolbox/releases/download/latest/Coda-1.2.1-iOS.ipa) | [Coda-Mac-1.2.1-toolbox.zip](https://github.com/Xiasiyu123/toolbox/releases/download/latest/Coda-Mac-1.2.1-toolbox.zip) |
-| **栗子漫画 1.1.7**（漫画） | [lizi-manhua-1.1.7-LC.ipa](https://github.com/Xiasiyu123/toolbox/releases/download/lixi-manhua-1.1.7/lizi-manhua-1.1.7-LC.ipa) | — |
 
 iOS 版是未签名 IPA，需自签安装；Mac 版拖到应用程序，被拦就右键解除拦截。全部版本见 [Releases](https://github.com/Xiasiyu123/toolbox/releases)。
 
-## 1. kanime（动漫，`kanime/`）
+## 1. 追个漫（动漫，`kanime/`）
 
 来源：基于开源项目 [004124/AnimeRepublic](https://github.com/004124/AnimeRepublic) 修改，原始链接：https://github.com/004124/AnimeRepublic
 
@@ -36,7 +35,7 @@ iOS 版是未签名 IPA，需自签安装；Mac 版拖到应用程序，被拦�
 ## 编译
 
 推到 GitHub 后 Actions 自动编译，产物在 Actions 运行页的 Artifacts 里下载：
-- `kanime-iOS-Mac`：kanime 未签名 IPA + Mac DMG
+- `kanime-iOS-Mac`：追个漫未签名 IPA + Mac DMG
 - `Coda-Mac`：Coda Mac 通用包（arm64 + x86_64）
 
-本地编译：kanime 进 `kanime/` 跑 `bash build.sh`（iOS）或 `bash build-mac.sh`（Mac）；Coda 克隆 91vrvd/Coda v1.2.1 后跑 `make app`。
+本地编译：追个漫进 `kanime/` 跑 `bash build.sh`（iOS）或 `bash build-mac.sh`（Mac）；Coda 克隆 91vrvd/Coda v1.2.1 后跑 `make app`。
