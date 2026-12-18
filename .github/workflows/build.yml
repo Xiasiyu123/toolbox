@@ -54,8 +54,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          cp kanime/AnimeRepublic-unsigned.ipa kanime-iOS.ipa
-          cp kanime/AnimeRepublic-Mac.dmg kanime-Mac.dmg
+          cp kanime/AnimeRepublic-unsigned.ipa zhuigeman-iOS.ipa
+          cp kanime/AnimeRepublic-Mac.dmg zhuigeman-Mac.dmg
           cp Coda-Mac.zip Coda-Mac-1.2.1-toolbox.zip
           gh release view latest >/dev/null 2>&1 || gh release create latest --title "工具箱最新版（kanime + Coda）" --notes "每次编译自动更新"
-          gh release upload latest kanime-iOS.ipa kanime-Mac.dmg Coda-Mac-1.2.1-toolbox.zip --clobber
+          gh release upload latest zhuigeman-iOS.ipa zhuigeman-Mac.dmg Coda-Mac-1.2.1-toolbox.zip --clobber
