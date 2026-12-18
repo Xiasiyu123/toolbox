@@ -1,0 +1,328 @@
+#!/usr/bin/env python3
+"""把 91vrvd/Coda v1.2.1 的更新通道改成 Kan 自己的 toolbox 仓库。
+
+用法: python3 patch-update-channel.py <coda-src 目录>
+封闭通道: 只查 Xiasiyu123/toolbox 的 latest Release, 按附件 updated_at
+与本机 CFBundleVersion(UTC 时间戳 YYYYMMDDHHmm)比较; 不走原作者
+Sparkle/公告/赞助链接。来源标注保留(AGPL)。
+"""
+import pathlib
+import sys
+
+root = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else ".")
+
+
+def edit(rel, pairs):
+    p = root / rel
+    text = p.read_text(encoding="utf-8")
+    for old, new in pairs:
+        if old not in text:
+            raise SystemExit(f"补丁锚点没找到: {rel}: {old[:80]!r}")
+        text = text.replace(old, new, 1)
+    p.write_text(text, encoding="utf-8")
+    print("patched", rel)
+
+
+def write(rel, content):
+    (root / rel).write_text(content, encoding="utf-8")
+    print("rewrote", rel)
+
+
+# 1) ReleaseChecker: 改查 toolbox latest, 按附件 updated_at 比较
+write("Sources/Coda/Core/Storage/ReleaseChecker.swift", '''import Foundation
+
+/// 封闭更新通道: 只查 Kan 自己仓库 Xiasiyu123/toolbox 的 latest Release,
+/// 按对应附件的 updated_at 与本机 CFBundleVersion(UTC 时间戳
+/// YYYYMMDDHHmm)比较, 不走原作者的更新通道。
+enum ReleaseChecker {
+    enum UpdateError: LocalizedError {
+        case noRelease
+        var errorDescription: String? { "暂无已发布版本，请稍后再检查更新。" }
+    }
+
+    struct Release {
+        let version: String
+        /// The release page (fallback download link).
+        let url: URL
+        /// Direct download URL of this platform's asset, when present.
+        let ipaURL: URL?
+        /// Asset upload time on GitHub.
+        let updatedAt: Date?
+    }
+
+    static var currentVersion: String {
+        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0"
+    }
+
+    static var currentBuild: String {
+        Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "0"
+    }
+
+    /// 本平台在 toolbox latest 里的附件名。
+    static var assetName: String {
+        #if os(macOS)
+        return "Coda-Mac-1.2.1-toolbox.zip"
+        #else
+        return "Coda-iOS.ipa"
+        #endif
+    }
+
+    static func latest() async throws -> Release {
+        var request = URLRequest(url: URL(string: "https://api.github.com/repos/Xiasiyu123/toolbox/releases/tags/latest")!)
+        request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+        request.timeoutInterval = 15
+        let (data, response) = try await URLSession.shared.data(for: request)
+        return try parseLatest(data: data, response: response)
+    }
+
+    static func parseLatest(data: Data, response: URLResponse) throws -> Release {
+        guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
+        if http.statusCode == 404 { throw UpdateError.noRelease }
+        guard (200..<300).contains(http.statusCode) else { throw URLError(.badServerResponse) }
+        guard let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let html = obj["html_url"] as? String, let url = URL(string: html)
+        else { throw ProviderRequestError.decoding("release") }
+        let assets = obj["assets"] as? [[String: Any]] ?? []
+        let asset = assets.first { ($0["name"] as? String) == assetName }
+        let assetURL = (asset?["browser_download_url"] as? String).flatMap(URL.init)
+        let updatedAt = (asset?["updated_at"] as? String).flatMap { ISO8601DateFormatter().date(from: $0) }
+        var version = currentVersion
+        if let updatedAt {
+            let fmt = DateFormatter()
+            fmt.locale = Locale(identifier: "zh_CN")
+            fmt.dateFormat = "yyyy-MM-dd HH:mm"
+            version = "\\(currentVersion)（\\(fmt.string(from: updatedAt)) 更新）"
+        }
+        return Release(version: version, url: url, ipaURL: assetURL, updatedAt: updatedAt)
+    }
+
+    /// 附件比本机构建新(留 1 小时容差, 避免同版附件上传晚于编译误报)。
+    static func hasUpdate(_ release: Release) -> Bool {
+        guard let updatedAt = release.updatedAt, release.ipaURL != nil else { return false }
+        guard let buildDate = buildDate(from: currentBuild) else { return true }
+        return updatedAt.timeIntervalSince(buildDate) > 3600
+    }
+
+    static func buildDate(from build: String) -> Date? {
+        guard build.count == 12, build.allSatisfy(\\.isNumber) else { return nil }
+        let fmt = DateFormatter()
+        fmt.locale = Locale(identifier: "en_US_POSIX")
+        fmt.timeZone = TimeZone(identifier: "UTC")
+        fmt.dateFormat = "yyyyMMddHHmm"
+        return fmt.date(from: build)
+    }
+
+    /// True when `remote` is newer than `local` (numeric dotted compare).
+    static func isNewer(_ remote: String, than local: String) -> Bool {
+        let a = remote.split(separator: ".").map { Int($0) ?? 0 }
+        let b = local.split(separator: ".").map { Int($0) ?? 0 }
+        for i in 0..<max(a.count, b.count) {
+            let x = i < a.count ? a[i] : 0
+            let y = i < b.count ? b[i] : 0
+            if x != y { return x > y }
+        }
+        return false
+    }
+}
+''')
+
+# 2) iOS 更新器: 打开自有通道 + 每天自动查一次
+edit("Sources/Coda/Features/Pages/IOSUpdater.swift", [
+    ("static let upstreamUpdatesDisabled = true",
+     "static let upstreamUpdatesDisabled = false"),
+    ("""        phase = .checking
+        if interactive { showSheet = true }""",
+     """        if !interactive {
+            // 启动自动检查每天最多一次。
+            let key = "coda.update.lastAutoCheck"
+            let today = Calendar.current.startOfDay(for: Date())
+            if let last = UserDefaults.standard.object(forKey: key) as? Date,
+               Calendar.current.isDate(last, inSameDayAs: today) { return }
+            UserDefaults.standard.set(today, forKey: key)
+        }
+        phase = .checking
+        if interactive { showSheet = true }"""),
+    ("if ReleaseChecker.isNewer(latest.version, than: ReleaseChecker.currentVersion) {",
+     "if ReleaseChecker.hasUpdate(latest) {"),
+    ('pendingDownloadFilename = "Coda-\\(release.version).ipa"',
+     'pendingDownloadFilename = "Coda-iOS.ipa"'),
+])
+
+# 3) Mac 更新器: 不用 Sparkle, 同一套 GitHub 检查 + 弹窗下载
+write("Sources/Coda/Core/UpdaterManager.swift", '''#if os(macOS)
+import AppKit
+import Combine
+import SwiftUI
+
+/// 封闭更新通道(Mac): 不走 Sparkle/原作者 appcast, 与 iOS 同一套
+/// toolbox latest 检查, 有新版弹窗点下载。
+@MainActor
+final class UpdaterManager: ObservableObject {
+    static let shared = UpdaterManager()
+
+    @Published private(set) var canCheckForUpdates = true
+
+    static let upstreamUpdatesDisabled = false
+
+    private init() {
+        if SettingsManager.shared.autoCheckUpdates {
+            check(interactive: false)
+        }
+    }
+
+    func setAutomaticChecks(_ enabled: Bool) {
+        if enabled { check(interactive: false) }
+    }
+
+    func checkForUpdates() {
+        RunLog.info(.update, "手动检查更新")
+        check(interactive: true)
+    }
+
+    private func check(interactive: Bool) {
+        if !interactive {
+            let key = "coda.update.lastAutoCheck"
+            let today = Calendar.current.startOfDay(for: Date())
+            if let last = UserDefaults.standard.object(forKey: key) as? Date,
+               Calendar.current.isDate(last, inSameDayAs: today) { return }
+            UserDefaults.standard.set(today, forKey: key)
+        }
+        Task {
+            do {
+                let latest = try await ReleaseChecker.latest()
+                if ReleaseChecker.hasUpdate(latest) {
+                    RunLog.info(.update, "发现新版本 \\(latest.version)")
+                    let alert = NSAlert()
+                    alert.messageText = "发现新版本 \\(latest.version)"
+                    alert.informativeText = "当前版本 \\(ReleaseChecker.currentVersion)。点「下载更新」下载 Mac 版安装包，解压后拖到「应用程序」覆盖即可，数据保留。"
+                    alert.addButton(withTitle: "下载更新")
+                    alert.addButton(withTitle: "稍后")
+                    if alert.runModal() == .alertFirstButtonReturn, let url = latest.ipaURL {
+                        NSWorkspace.shared.open(url)
+                    }
+                } else if interactive {
+                    let alert = NSAlert()
+                    alert.messageText = "已是最新版本"
+                    alert.informativeText = "当前版本 \\(ReleaseChecker.currentVersion)。"
+                    alert.addButton(withTitle: "好")
+                    alert.runModal()
+                }
+            } catch {
+                RunLog.warning(.update, "检查更新失败：\\(RunLog.describe(error))")
+                if interactive {
+                    let alert = NSAlert()
+                    alert.messageText = "检查更新失败"
+                    alert.informativeText = error.localizedDescription
+                    alert.addButton(withTitle: "好")
+                    alert.runModal()
+                }
+            }
+        }
+    }
+}
+
+struct CheckForUpdatesButton: View {
+    @ObservedObject private var updater = UpdaterManager.shared
+
+    var body: some View {
+        Button("检查更新…") {
+            updater.checkForUpdates()
+        }
+        .disabled(!updater.canCheckForUpdates)
+    }
+}
+#else
+import SwiftUI
+
+struct CheckForUpdatesButton: View {
+    var body: some View {
+        EmptyView()
+    }
+}
+#endif
+''')
+
+# 4) 公告改指 toolbox(仓库里没有 announcement.json 时静默失败, 等于关掉)
+edit("Sources/Coda/Core/Network/RemoteAnnouncementService.swift", [
+    ('URL(string: "https://cdn.jsdelivr.net/gh/91vrvd/Coda@main/announcement.json")!,',
+     'URL(string: "https://cdn.jsdelivr.net/gh/Xiasiyu123/toolbox@main/announcement.json")!,'),
+    ('URL(string: "https://raw.githubusercontent.com/91vrvd/Coda/main/announcement.json")!,',
+     'URL(string: "https://raw.githubusercontent.com/Xiasiyu123/toolbox/main/announcement.json")!,'),
+    ('ctaTitle: "访问 91vrvd 主页",', 'ctaTitle: "访问我的仓库",'),
+    ('ctaURL: "https://github.com/91vrvd",', 'ctaURL: "https://github.com/Xiasiyu123/toolbox",'),
+])
+
+# 5) 关于页: 换 toolbox、去赞助、保留来源标注
+edit("Sources/Coda/Core/AppAboutInfo.swift", [
+    ('static let customAccountHandle = "91vrvd"',
+     'static let customAccountHandle = "Xiasiyu123"'),
+    ('static let customRepositorySlug = "91vrvd/Coda"',
+     'static let customRepositorySlug = "Xiasiyu123/toolbox"'),
+    ('static let customEditionBadge = "91vrvd Studio 开源版"',
+     'static let customEditionBadge = "Kan 自用版 · 源自 91vrvd/Coda 增强版"'),
+    ('var customSponsorURL: URL? { URL(string: "https://ifdian.net/a/\\(Self.customAccountHandle)") }',
+     'var customSponsorURL: URL? { nil }'),
+    ('var communityURL: URL? { URL(string: "https://t.me/+pn4N_e-CBCZiMTc9") }',
+     'var communityURL: URL? { nil }'),
+])
+
+# 关于页更新行: 静态文字换成真检查按钮; 赞助入口去掉
+edit("Sources/Coda/Features/Pages/AboutView.swift", [
+    ("""private struct AboutUpdateRows: View {
+    var body: some View {
+        HStack(spacing: 10) {
+            Label("官方更新提示已关闭", systemImage: "checkmark.shield")
+            Spacer()
+            Text(AppAboutInfo.customEditionBadge)
+                .font(Theme.Typography.caption)
+                .foregroundStyle(.secondary)
+        }
+    }
+}""",
+     """private struct AboutUpdateRows: View {
+    var body: some View {
+        HStack(spacing: 10) {
+            #if os(iOS)
+            Button {
+                IOSUpdater.shared.check(interactive: true)
+            } label: {
+                Label("检查更新", systemImage: "arrow.down.circle")
+            }
+            #else
+            Button {
+                UpdaterManager.shared.checkForUpdates()
+            } label: {
+                Label("检查更新", systemImage: "arrow.down.circle")
+            }
+            #endif
+            Spacer()
+            Text(AppAboutInfo.customEditionBadge)
+                .font(Theme.Typography.caption)
+                .foregroundStyle(.secondary)
+        }
+    }
+}"""),
+    ("""            NavigationLink(value: Destination.settings(.sponsor)) {
+                LabeledContent {
+                    Text("爱发电 · 赞助 / 专属定制")
+                        .foregroundStyle(.secondary)
+                } label: {
+                    Label("赞助支持与专属定制", systemImage: "heart.circle.fill")
+                }
+            }
+            .pageFormNavigationRow()
+""", ""),
+])
+
+# 6) 身份配置: 仓库指向 toolbox(Mac Info.plist 的 CodaReleaseRepository)
+edit("Config/AppIdentity.xcconfig", [
+    ("CODA_REPOSITORY = Wow-CaiCai/Coda", "CODA_REPOSITORY = Xiasiyu123/toolbox"),
+])
+
+# 7) 自动检查默认开(启动每天查一次, 上面已做节流)
+edit("Sources/Coda/Core/Storage/SettingsManager.swift", [
+    ("autoCheckUpdates = defaults.object(forKey: Keys.autoCheckUpdates) as? Bool ?? false",
+     "autoCheckUpdates = defaults.object(forKey: Keys.autoCheckUpdates) as? Bool ?? true"),
+])
+
+print("Coda 更新通道补丁完成")
