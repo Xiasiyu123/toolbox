@@ -1425,10 +1425,10 @@ enum AnimeUpdateChecker {
     /// 先走国内可达的 CDN 镜像读 update-notes.json(含构建时间+下载地址+说明),
     /// 都不通再走 GitHub API, 最后 gh-proxy 镜像。任一成功即用。
     private static let notesChannels = [
+        "https://gh-proxy.com/https://raw.githubusercontent.com/Xiasiyu123/toolbox/main/update-notes.json",
+        "https://raw.githubusercontent.com/Xiasiyu123/toolbox/main/update-notes.json",
         "https://cdn.jsdelivr.net/gh/Xiasiyu123/toolbox@main/update-notes.json",
         "https://cdn.statically.io/gh/Xiasiyu123/toolbox/main/update-notes.json",
-        "https://raw.githubusercontent.com/Xiasiyu123/toolbox/main/update-notes.json",
-        "https://gh-proxy.com/https://raw.githubusercontent.com/Xiasiyu123/toolbox/main/update-notes.json",
     ]
 
     private static func fetchData(_ urlString: String, timeout: TimeInterval = 8) async -> Data? {
@@ -1445,13 +1445,16 @@ enum AnimeUpdateChecker {
 
     /// 依次试各镜像通道读 update-notes.json 的 zhuigeman 段
     private static func fetchNotesSection() async -> [String: Any]? {
+        var fallback: [String: Any]?
         for channel in notesChannels {
             guard let data = await fetchData(channel),
                   let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                   let section = obj["zhuigeman"] as? [String: Any] else { continue }
-            return section
+            // CDN 可能缓存旧版(无 updatedAt), 继续试下一通道找新版
+            if section["updatedAt"] is String { return section }
+            if fallback == nil { fallback = section }
         }
-        return nil
+        return fallback
     }
 
     /// 有新版返回信息，无新版返回 nil；所有通道都失败抛错

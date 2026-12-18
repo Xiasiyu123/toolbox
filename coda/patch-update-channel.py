@@ -79,10 +79,10 @@ enum ReleaseChecker {
     /// 先走国内可达 CDN 镜像读 update-notes.json(含构建时间+下载地址+说明),
     /// 都不通再走 GitHub API。任一成功即用。
     private static let notesChannels = [
+        "https://gh-proxy.com/https://raw.githubusercontent.com/Xiasiyu123/toolbox/main/update-notes.json",
+        "https://raw.githubusercontent.com/Xiasiyu123/toolbox/main/update-notes.json",
         "https://cdn.jsdelivr.net/gh/Xiasiyu123/toolbox@main/update-notes.json",
         "https://cdn.statically.io/gh/Xiasiyu123/toolbox/main/update-notes.json",
-        "https://raw.githubusercontent.com/Xiasiyu123/toolbox/main/update-notes.json",
-        "https://gh-proxy.com/https://raw.githubusercontent.com/Xiasiyu123/toolbox/main/update-notes.json",
     ]
 
     private static func fetchData(_ urlString: String, timeout: TimeInterval = 8) async -> Data? {
@@ -98,13 +98,16 @@ enum ReleaseChecker {
     }
 
     private static func fetchNotesSection() async -> [String: Any]? {
+        var fallback: [String: Any]?
         for channel in notesChannels {
             guard let data = await fetchData(channel),
                   let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                   let section = obj["coda"] as? [String: Any] else { continue }
-            return section
+            // CDN 可能缓存旧版(无 updatedAt), 继续试下一通道找新版
+            if section["updatedAt"] is String { return section }
+            if fallback == nil { fallback = section }
         }
-        return nil
+        return fallback
     }
 
     static func latest() async throws -> Release {
