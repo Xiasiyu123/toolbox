@@ -37,7 +37,13 @@ write("Sources/Coda/Core/Storage/ReleaseChecker.swift", '''import Foundation
 enum ReleaseChecker {
     enum UpdateError: LocalizedError {
         case noRelease
-        var errorDescription: String? { "暂无已发布版本，请稍后再检查更新。" }
+        case unreachable
+        var errorDescription: String? {
+            switch self {
+            case .noRelease: return "暂无已发布版本，请稍后再检查更新。"
+            case .unreachable: return "连不上更新服务器，已试多个通道都不通。换个网络（或开代理）后再点检查更新重试。"
+            }
+        }
     }
 
     struct Release {
@@ -69,48 +75,78 @@ enum ReleaseChecker {
         #endif
     }
 
-    static func latest() async throws -> Release {
-        var request = URLRequest(url: URL(string: "https://api.github.com/repos/Xiasiyu123/toolbox/releases/tags/latest")!)
-        request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
-        request.timeoutInterval = 15
-        let (data, response) = try await URLSession.shared.data(for: request)
-        var release = try parseLatest(data: data, response: response)
-        release.notes = await fetchNotes()
-        return release
-    }
+    /// 更新信息多通道: 国内直连 api.github.com 不稳(限流/被墙),
+    /// 先走国内可达 CDN 镜像读 update-notes.json(含构建时间+下载地址+说明),
+    /// 都不通再走 GitHub API。任一成功即用。
+    private static let notesChannels = [
+        "https://cdn.jsdelivr.net/gh/Xiasiyu123/toolbox@main/update-notes.json",
+        "https://cdn.statically.io/gh/Xiasiyu123/toolbox/main/update-notes.json",
+        "https://raw.githubusercontent.com/Xiasiyu123/toolbox/main/update-notes.json",
+        "https://gh-proxy.com/https://raw.githubusercontent.com/Xiasiyu123/toolbox/main/update-notes.json",
+    ]
 
-    static func parseLatest(data: Data, response: URLResponse) throws -> Release {
-        guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
-        if http.statusCode == 404 { throw UpdateError.noRelease }
-        guard (200..<300).contains(http.statusCode) else { throw URLError(.badServerResponse) }
-        guard let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let html = obj["html_url"] as? String, let url = URL(string: html)
-        else { throw ProviderRequestError.decoding("release") }
-        let assets = obj["assets"] as? [[String: Any]] ?? []
-        let asset = assets.first { ($0["name"] as? String) == assetName }
-        let assetURL = (asset?["browser_download_url"] as? String).flatMap(URL.init)
-        let updatedAt = (asset?["updated_at"] as? String).flatMap { ISO8601DateFormatter().date(from: $0) }
-        var version = currentVersion
-        if let updatedAt {
-            let fmt = DateFormatter()
-            fmt.locale = Locale(identifier: "zh_CN")
-            fmt.dateFormat = "yyyy-MM-dd HH:mm"
-            version = "\\(currentVersion)（\\(fmt.string(from: updatedAt)) 更新）"
-        }
-        return Release(version: version, url: url, ipaURL: assetURL, updatedAt: updatedAt)
-    }
-
-    /// 本次更新说明: toolbox 仓库 update-notes.json 的 coda 段, 取不到为空。
-    static func fetchNotes() async -> String {
-        let url = URL(string: "https://raw.githubusercontent.com/Xiasiyu123/toolbox/main/update-notes.json")!
+    private static func fetchData(_ urlString: String, timeout: TimeInterval = 8) async -> Data? {
+        guard let url = URL(string: urlString) else { return nil }
         var request = URLRequest(url: url)
         request.cachePolicy = .reloadIgnoringLocalCacheData
-        request.timeoutInterval = 10
-        guard let (data, _) = try? await URLSession.shared.data(for: request),
-              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let section = obj["coda"] as? [String: Any],
-              let notes = section["notes"] as? String else { return "" }
-        return notes
+        request.setValue("Coda", forHTTPHeaderField: "User-Agent")
+        request.timeoutInterval = timeout
+        guard let (data, response) = try? await URLSession.shared.data(for: request),
+              let http = response as? HTTPURLResponse,
+              (200..<300).contains(http.statusCode) else { return nil }
+        return data
+    }
+
+    private static func fetchNotesSection() async -> [String: Any]? {
+        for channel in notesChannels {
+            guard let data = await fetchData(channel),
+                  let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let section = obj["coda"] as? [String: Any] else { continue }
+            return section
+        }
+        return nil
+    }
+
+    static func latest() async throws -> Release {
+        // 通道一: update-notes.json 镜像
+        if let section = await fetchNotesSection(),
+           let updatedRaw = section["updatedAt"] as? String,
+           let updatedAt = ISO8601DateFormatter().date(from: updatedRaw),
+           let downloads = section["downloads"] as? [String: Any] {
+            #if os(macOS)
+            let urlRaw = downloads["mac"] as? String
+            #else
+            let urlRaw = downloads["ios"] as? String
+            #endif
+            if let urlRaw, let assetURL = URL(string: urlRaw) {
+                let fmt = DateFormatter()
+                fmt.locale = Locale(identifier: "zh_CN")
+                fmt.dateFormat = "yyyy-MM-dd HH:mm"
+                return Release(version: "\(currentVersion)（\(fmt.string(from: updatedAt)) 更新）",
+                               url: URL(string: "https://github.com/Xiasiyu123/toolbox/releases/tag/latest")!,
+                               ipaURL: assetURL, updatedAt: updatedAt,
+                               notes: section["notes"] as? String ?? "")
+            }
+        }
+        // 通道二: GitHub API
+        if let data = await fetchData("https://api.github.com/repos/Xiasiyu123/toolbox/releases/tags/latest", timeout: 10),
+           let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+           let html = obj["html_url"] as? String, let url = URL(string: html) {
+            let assets = obj["assets"] as? [[String: Any]] ?? []
+            let asset = assets.first { ($0["name"] as? String) == assetName }
+            let assetURL = (asset?["browser_download_url"] as? String).flatMap(URL.init)
+            let updatedAt = (asset?["updated_at"] as? String).flatMap { ISO8601DateFormatter().date(from: $0) }
+            var version = currentVersion
+            if let updatedAt {
+                let fmt = DateFormatter()
+                fmt.locale = Locale(identifier: "zh_CN")
+                fmt.dateFormat = "yyyy-MM-dd HH:mm"
+                version = "\(currentVersion)（\(fmt.string(from: updatedAt)) 更新）"
+            }
+            let notes = await fetchNotesSection()?["notes"] as? String ?? ""
+            return Release(version: version, url: url, ipaURL: assetURL, updatedAt: updatedAt, notes: notes)
+        }
+        throw UpdateError.unreachable
     }
 
     /// 附件比本机构建新(留 1 小时容差, 避免同版附件上传晚于编译误报)。
@@ -163,6 +199,15 @@ edit("Sources/Coda/Features/Pages/IOSUpdater.swift", [
      "if ReleaseChecker.hasUpdate(latest) {"),
     ('pendingDownloadFilename = "Coda-\\(release.version).ipa"',
      'pendingDownloadFilename = "Coda-iOS.ipa"'),
+    # 失败页加重试按钮; 下载失败也给中文人话(不再露 NSURLError 英文)
+    ("""                Text(message).font(Theme.Typography.secondary)
+                    .multilineTextAlignment(.center).foregroundStyle(.secondary)
+                doneButton""",
+     """                Text(message).font(Theme.Typography.secondary)
+                    .multilineTextAlignment(.center).foregroundStyle(.secondary)
+                primaryButton("重试") { updater.check(interactive: true) }
+                doneButton"""),
+
     ('''                Text("已装 TrollStore（巨魔）将自动安装；否则用「下载 IPA」手动侧载")''',
      '''                if !release.notes.isEmpty {
                     Text("更新内容：\\(release.notes)")
@@ -170,6 +215,23 @@ edit("Sources/Coda/Features/Pages/IOSUpdater.swift", [
                         .multilineTextAlignment(.center)
                 }
                 Text("已装 TrollStore（巨魔）将自动安装；否则用「下载 IPA」手动侧载")'''),
+])
+
+edit("Sources/Coda/Features/Pages/IOSUpdater.swift", [
+    ("""            } catch {
+                phase = .failed(error.localizedDescription)
+            }
+        }
+    }
+
+    func openReleasePage(_ release: ReleaseChecker.Release) {""",
+     """            } catch {
+                phase = .failed("下载失败，网络不稳。换个网络后点「重试」。")
+            }
+        }
+    }
+
+    func openReleasePage(_ release: ReleaseChecker.Release) {"""),
 ])
 
 # 3) Mac 更新器: 不用 Sparkle, 同一套 GitHub 检查 + 弹窗下载
@@ -236,9 +298,11 @@ final class UpdaterManager: ObservableObject {
                 if interactive {
                     let alert = NSAlert()
                     alert.messageText = "检查更新失败"
-                    alert.informativeText = error.localizedDescription
+                    alert.informativeText = "连不上更新服务器，已试多个通道都不通。换个网络（或开代理）后重试。"
+                    alert.addButton(withTitle: "重试")
                     alert.addButton(withTitle: "好")
-                    alert.runModal()
+                    if alert.runModal() == .alertFirstButtonReturn { check(interactive: true) }
+                    return
                 }
             }
         }

@@ -583,6 +583,7 @@ struct AnimeSettingsView: View {
         }
         .alert("检查更新", isPresented: Binding(get: { updateMessage != nil },
                                               set: { if !$0 { updateMessage = nil } })) {
+            Button("重试") { checkUpdate() }
             Button("好", role: .cancel) {}
         } message: {
             Text(updateMessage ?? "")
@@ -660,7 +661,7 @@ struct AnimeSettingsView: View {
                     updateMessage = "已是最新版本（\(version)）"
                 }
             } catch {
-                updateMessage = "检查失败，请确认网络后重试"
+                updateMessage = "连不上更新服务器。已试多个通道都不通，换个网络（或开代理）后点「重试」。"
             }
         }
     }
@@ -1420,44 +1421,76 @@ enum AnimeUpdateChecker {
         #endif
     }
 
-    /// 有新版返回信息，无新版返回 nil；网络/解析失败抛错
-    static func check() async throws -> AnimeUpdateInfo? {
-        let api = URL(string: "https://api.github.com/repos/Xiasiyu123/toolbox/releases/tags/latest")!
-        var req = URLRequest(url: api)
-        req.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
-        req.setValue("zhuigeman", forHTTPHeaderField: "User-Agent")
-        req.timeoutInterval = 15
-        let (data, _) = try await URLSession.shared.data(for: req)
-        guard let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let assets = obj["assets"] as? [[String: Any]],
-              let asset = assets.first(where: { ($0["name"] as? String) == assetName }),
-              let updatedRaw = asset["updated_at"] as? String,
-              let urlRaw = asset["browser_download_url"] as? String,
-              let url = URL(string: urlRaw) else {
-            throw AnimeError.message("更新信息解析失败")
-        }
-        let iso = ISO8601DateFormatter()
-        guard let updatedAt = iso.date(from: updatedRaw) else {
-            throw AnimeError.message("更新时间解析失败")
-        }
-        // 附件在编译完成后才上传，留 1 小时容差，避免同一版误报有更新
-        if let build = buildDate, updatedAt <= build.addingTimeInterval(3600) {
-            return nil
-        }
-        return AnimeUpdateInfo(updatedAt: updatedAt, downloadURL: url, notes: await fetchNotes())
-    }
+    /// 更新信息多通道: 国内直连 api.github.com 不稳(限流/被墙),
+    /// 先走国内可达的 CDN 镜像读 update-notes.json(含构建时间+下载地址+说明),
+    /// 都不通再走 GitHub API, 最后 gh-proxy 镜像。任一成功即用。
+    private static let notesChannels = [
+        "https://cdn.jsdelivr.net/gh/Xiasiyu123/toolbox@main/update-notes.json",
+        "https://cdn.statically.io/gh/Xiasiyu123/toolbox/main/update-notes.json",
+        "https://raw.githubusercontent.com/Xiasiyu123/toolbox/main/update-notes.json",
+        "https://gh-proxy.com/https://raw.githubusercontent.com/Xiasiyu123/toolbox/main/update-notes.json",
+    ]
 
-    /// 本次更新说明: toolbox 仓库 update-notes.json 的 zhuigeman 段, 取不到为空
-    static func fetchNotes() async -> String {
-        let url = URL(string: "https://raw.githubusercontent.com/Xiasiyu123/toolbox/main/update-notes.json")!
+    private static func fetchData(_ urlString: String, timeout: TimeInterval = 8) async -> Data? {
+        guard let url = URL(string: urlString) else { return nil }
         var req = URLRequest(url: url)
         req.cachePolicy = .reloadIgnoringLocalCacheData
-        req.timeoutInterval = 10
-        guard let (data, _) = try? await URLSession.shared.data(for: req),
-              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let section = obj["zhuigeman"] as? [String: Any],
-              let notes = section["notes"] as? String else { return "" }
-        return notes
+        req.setValue("zhuigeman", forHTTPHeaderField: "User-Agent")
+        req.timeoutInterval = timeout
+        guard let (data, response) = try? await URLSession.shared.data(for: req),
+              let http = response as? HTTPURLResponse,
+              (200..<300).contains(http.statusCode) else { return nil }
+        return data
+    }
+
+    /// 依次试各镜像通道读 update-notes.json 的 zhuigeman 段
+    private static func fetchNotesSection() async -> [String: Any]? {
+        for channel in notesChannels {
+            guard let data = await fetchData(channel),
+                  let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let section = obj["zhuigeman"] as? [String: Any] else { continue }
+            return section
+        }
+        return nil
+    }
+
+    /// 有新版返回信息，无新版返回 nil；所有通道都失败抛错
+    static func check() async throws -> AnimeUpdateInfo? {
+        // 通道一: update-notes.json 镜像(jsdelivr/statically/raw/gh-proxy)
+        if let section = await fetchNotesSection(),
+           let updatedRaw = section["updatedAt"] as? String,
+           let updatedAt = ISO8601DateFormatter().date(from: updatedRaw),
+           let downloads = section["downloads"] as? [String: Any] {
+            #if targetEnvironment(macCatalyst)
+            let urlRaw = downloads["mac"] as? String
+            #else
+            let urlRaw = downloads["ios"] as? String
+            #endif
+            if let urlRaw, let url = URL(string: urlRaw) {
+                if let build = buildDate, updatedAt <= build.addingTimeInterval(3600) {
+                    return nil
+                }
+                return AnimeUpdateInfo(updatedAt: updatedAt, downloadURL: url,
+                                       notes: section["notes"] as? String ?? "")
+            }
+        }
+        // 通道二: GitHub API 查 latest Release 附件
+        let api = "https://api.github.com/repos/Xiasiyu123/toolbox/releases/tags/latest"
+        if let data = await fetchData(api, timeout: 10),
+           let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+           let assets = obj["assets"] as? [[String: Any]],
+           let asset = assets.first(where: { ($0["name"] as? String) == assetName }),
+           let updatedRaw = asset["updated_at"] as? String,
+           let updatedAt = ISO8601DateFormatter().date(from: updatedRaw),
+           let urlRaw = asset["browser_download_url"] as? String,
+           let url = URL(string: urlRaw) {
+            if let build = buildDate, updatedAt <= build.addingTimeInterval(3600) {
+                return nil
+            }
+            let notes = await fetchNotesSection()?["notes"] as? String ?? ""
+            return AnimeUpdateInfo(updatedAt: updatedAt, downloadURL: url, notes: notes)
+        }
+        throw AnimeError.message("连不上更新服务器")
     }
 
     /// 启动自动检查：每天最多一次，有新版才返回
