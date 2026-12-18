@@ -245,11 +245,13 @@ struct AnimeSettingsView: View {
     @AppStorage("anime.appearance") private var appearance = "system"
 
     @State private var confirmClear = false
-    @State private var showTip = false
     @State private var githubTokenInput = ""
     @AppStorage("danmaku.apiBase") private var danmakuApiBase = ""
     @State private var confirmLogout = false
     @State private var showDownloads = false
+    @State private var checkingUpdate = false
+    @State private var updateInfo: AnimeUpdateInfo?
+    @State private var updateMessage: String?
     @ObservedObject private var downloads = AnimeDownloadManager.shared
 
     private var version: String {
@@ -471,23 +473,26 @@ struct AnimeSettingsView: View {
                     }
                     .animeCard(padding: 4, corner: 18)
 
-                    // 开发者
+                    // 更新（只查自己仓库）
                     VStack(spacing: 0) {
                         Button {
-                            openDeveloper()
+                            checkUpdate()
                         } label: {
-                            settingsRow(icon: "person.2.fill", color: AnimeColor.blue,
-                                        title: "开发者", detail: "QQ 1628818830")
+                            settingsRow(icon: "arrow.triangle.2.circlepath", color: AnimeColor.blue,
+                                        title: "检查更新", detail: checkingUpdate ? "检查中…" : "版本 \(version)")
                         }
                         .buttonStyle(.plain)
+                        .disabled(checkingUpdate)
 
                         Divider().overlay(Color.primary.opacity(0.08)).padding(.leading, 50)
 
                         Button {
-                            showTip = true
+                            if let url = URL(string: "https://github.com/Xiasiyu123/toolbox") {
+                                UIApplication.shared.open(url)
+                            }
                         } label: {
-                            settingsRow(icon: "heart.fill", color: AnimeColor.pink,
-                                        title: "赞赏开发者", detail: "为爱发电")
+                            settingsRow(icon: "shippingbox.fill", color: AnimeColor.pink,
+                                        title: "我的仓库", detail: "Xiasiyu123/toolbox")
                         }
                         .buttonStyle(.plain)
                     }
@@ -507,7 +512,7 @@ struct AnimeSettingsView: View {
                             .frame(width: 54, height: 54)
 
                             VStack(alignment: .leading, spacing: 3) {
-                                Text("动漫共和国")
+                                Text("追个漫")
                                     .font(.system(size: 16, weight: .bold))
                                     .foregroundStyle(Color.primary)
                                 Text("版本 \(version)")
@@ -553,10 +558,6 @@ struct AnimeSettingsView: View {
         .sheet(isPresented: $showDownloads) {
             AnimeDownloadsView()
         }
-        .sheet(isPresented: $showTip) {
-            AnimeTipSheet()
-                .environmentObject(toast)
-        }
         .alert("退出 GitHub 登录？", isPresented: $confirmLogout) {
             Button("取消", role: .cancel) {}
             Button("退出", role: .destructive) {
@@ -573,6 +574,18 @@ struct AnimeSettingsView: View {
             }
         } message: {
             Text("清空后无法恢复，收藏不受影响。")
+        }
+        .alert(item: $updateInfo) { info in
+            Alert(title: Text("有新版本"),
+                  message: Text("新版更新于 \(info.updatedText)。点「下载更新」会打开浏览器下载安装包，下载后用你的证书自签安装即可，数据保留。"),
+                  primaryButton: .default(Text("下载更新")) { UIApplication.shared.open(info.downloadURL) },
+                  secondaryButton: .cancel(Text("以后再说")))
+        }
+        .alert("检查更新", isPresented: Binding(get: { updateMessage != nil },
+                                              set: { if !$0 { updateMessage = nil } })) {
+            Button("好", role: .cancel) {}
+        } message: {
+            Text(updateMessage ?? "")
         }
     }
 
@@ -636,24 +649,18 @@ struct AnimeSettingsView: View {
         .contentShape(Rectangle())
     }
 
-    private func openDeveloper() {
-        // 优先唤起 QQ 名片页；没有 QQ 则回退网页版
-        let card = "mqqapi://card/show_pslcard?src_type=internal&version=1&uin=1628818830&card_type=person&source=sharecard"
-        let web = "https://ti.qq.com/open_qq/index2.html?url=mqqapi%3A%2F%2Fuserprofile%2Ffriend_profile_card%3Fsrc_type%3Dweb%26version%3D1.0%26source%3D2%26uin%3D1628818830"
-
-        if let url = URL(string: card), UIApplication.shared.canOpenURL(url) {
-            UIApplication.shared.open(url, options: [:]) { ok in
-                if ok { return }
-                if let fallback = URL(string: web) { UIApplication.shared.open(fallback) }
-            }
-            return
-        }
-        if let url = URL(string: web) {
-            UIApplication.shared.open(url, options: [:]) { ok in
-                if !ok {
-                    UIPasteboard.general.string = "1628818830"
-                    toast.show("没安装 QQ，QQ 号已复制：1628818830")
+    private func checkUpdate() {
+        checkingUpdate = true
+        Task { @MainActor in
+            defer { checkingUpdate = false }
+            do {
+                if let info = try await AnimeUpdateChecker.check() {
+                    updateInfo = info
+                } else {
+                    updateMessage = "已是最新版本（\(version)）"
                 }
+            } catch {
+                updateMessage = "检查失败，请确认网络后重试"
             }
         }
     }
@@ -1377,3 +1384,77 @@ struct LocalPlayerContainer: UIViewRepresentable {
     func updateUIView(_ uiView: UIView, context: Context) {}
 }
 
+
+// MARK: - 自有更新通道（只查自己仓库 Xiasiyu123/toolbox 的 latest）
+
+struct AnimeUpdateInfo: Identifiable {
+    let id = UUID()
+    let updatedAt: Date
+    let downloadURL: URL
+
+    var updatedText: String {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "zh_CN")
+        f.dateFormat = "yyyy-MM-dd HH:mm"
+        return f.string(from: updatedAt)
+    }
+}
+
+enum AnimeUpdateChecker {
+    /// 本机构建时间：CFBundleVersion 为编译时 UTC 时间戳 yyyyMMddHHmm
+    static var buildDate: Date? {
+        guard let raw = Bundle.main.infoDictionary?["CFBundleVersion"] as? String else { return nil }
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.timeZone = TimeZone(identifier: "UTC")
+        f.dateFormat = "yyyyMMddHHmm"
+        return f.date(from: raw)
+    }
+
+    private static var assetName: String {
+        #if targetEnvironment(macCatalyst)
+        return "zhuigeman-Mac.dmg"
+        #else
+        return "zhuigeman-iOS.ipa"
+        #endif
+    }
+
+    /// 有新版返回信息，无新版返回 nil；网络/解析失败抛错
+    static func check() async throws -> AnimeUpdateInfo? {
+        let api = URL(string: "https://api.github.com/repos/Xiasiyu123/toolbox/releases/tags/latest")!
+        var req = URLRequest(url: api)
+        req.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+        req.setValue("zhuigeman", forHTTPHeaderField: "User-Agent")
+        req.timeoutInterval = 15
+        let (data, _) = try await URLSession.shared.data(for: req)
+        guard let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let assets = obj["assets"] as? [[String: Any]],
+              let asset = assets.first(where: { ($0["name"] as? String) == assetName }),
+              let updatedRaw = asset["updated_at"] as? String,
+              let urlRaw = asset["browser_download_url"] as? String,
+              let url = URL(string: urlRaw) else {
+            throw AnimeError.message("更新信息解析失败")
+        }
+        let iso = ISO8601DateFormatter()
+        guard let updatedAt = iso.date(from: updatedRaw) else {
+            throw AnimeError.message("更新时间解析失败")
+        }
+        // 附件在编译完成后才上传，留 1 小时容差，避免同一版误报有更新
+        if let build = buildDate, updatedAt <= build.addingTimeInterval(3600) {
+            return nil
+        }
+        return AnimeUpdateInfo(updatedAt: updatedAt, downloadURL: url)
+    }
+
+    /// 启动自动检查：每天最多一次，有新版才返回
+    static func autoCheck() async -> AnimeUpdateInfo? {
+        let key = "anime.update.lastAutoCheckDay"
+        let day = DateFormatter()
+        day.locale = Locale(identifier: "en_US_POSIX")
+        day.dateFormat = "yyyy-MM-dd"
+        let today = day.string(from: Date())
+        if UserDefaults.standard.string(forKey: key) == today { return nil }
+        UserDefaults.standard.set(today, forKey: key)
+        return try? await check()
+    }
+}

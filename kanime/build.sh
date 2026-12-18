@@ -21,6 +21,7 @@ xcodebuild \
   CODE_SIGNING_ALLOWED=NO \
   CODE_SIGNING_REQUIRED=NO \
   CODE_SIGN_IDENTITY="" \
+  CURRENT_PROJECT_VERSION="$(TZ=UTC date +%Y%m%d%H%M)" \
   build
 
 APP_PATH=$(find "$BUILD/dd" -name "$APP.app" -path "*Release-iphoneos*" | head -1)

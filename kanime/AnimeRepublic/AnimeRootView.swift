@@ -33,6 +33,7 @@ struct AnimeRootView: View {
     @AppStorage("anime.appearance") private var appearance = "system"
     @StateObject private var library = AnimeLibrary()
     @StateObject private var toast = AnimeToastCenter()
+    @State private var updateInfo: AnimeUpdateInfo?
 
     private var colorScheme: ColorScheme? {
         switch appearance {
@@ -79,6 +80,17 @@ struct AnimeRootView: View {
             withAnimation(.easeOut(duration: 0.18)) { keyboardShown = false }
         }
         .preferredColorScheme(colorScheme)
+        .task {
+            if let info = await AnimeUpdateChecker.autoCheck() {
+                updateInfo = info
+            }
+        }
+        .alert(item: $updateInfo) { info in
+            Alert(title: Text("有新版本"),
+                  message: Text("新版更新于 \(info.updatedText)。点「下载更新」会打开浏览器下载安装包，下载后用你的证书自签安装即可，数据保留。"),
+                  primaryButton: .default(Text("下载更新")) { UIApplication.shared.open(info.downloadURL) },
+                  secondaryButton: .cancel(Text("以后再说")))
+        }
         .animeToast()
         .environmentObject(library)
         .environmentObject(toast)

@@ -47,7 +47,7 @@ for fw in build-mac/SourcePackages/checkouts/*/Sources/*.xcframework/*maccatalys
 done
 xcodebuild -project AnimeRepublic.xcodeproj -scheme AnimeRepublic -configuration Release \
   -destination 'platform=macOS,variant=Mac Catalyst,arch=x86_64' \
-  -derivedDataPath build-mac CODE_SIGNING_ALLOWED=NO IPHONEOS_DEPLOYMENT_TARGET=17.0 MACOSX_DEPLOYMENT_TARGET=14.0 build
+  -derivedDataPath build-mac CODE_SIGNING_ALLOWED=NO CURRENT_PROJECT_VERSION="$(TZ=UTC date +%Y%m%d%H%M)" IPHONEOS_DEPLOYMENT_TARGET=17.0 MACOSX_DEPLOYMENT_TARGET=14.0 build
 APP=$(find build-mac -name "AnimeRepublic.app" -path "*Release-maccatalyst*" | head -1)
 echo "APP: $APP"
 # 兜底：产物里若仍有浅层 framework（其他来源），同样改深层
