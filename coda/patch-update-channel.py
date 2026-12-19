@@ -576,46 +576,6 @@ edit("Sources/Coda/Core/Player/NowPlayingManager.swift", [
                 }
                 self.refreshBluetoothLyricsState(immediate: true)
             }"""),
-    ("    func updateMetadata(for track: Track, duration: TimeInterval,",
-     """    /// 统一推送入口: 推送前刷新 elapsed/rate 为当前实时值。
-    /// 直接推缓存 info 会把旧 elapsed(切歌时前几秒)反复发给系统,
-    /// CarPlay/锁屏进度条被拉回开头卡住不动。
-    private func pushNowPlayingInfo() {
-        if let player, !info.isEmpty {
-            let rate = player.isPlaying
-                ? Double(AudioStudioManager.shared.tuning.effectivePlaybackRate) : 0.0
-            let elapsed = player.livePlaybackTime
-            info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = elapsed
-            info[MPNowPlayingInfoPropertyPlaybackRate] = rate
-            lastElapsedPushUptime = ProcessInfo.processInfo.systemUptime
-            lastElapsedPushValue = elapsed
-            lastElapsedPushRate = rate
-            MPNowPlayingInfoCenter.default().nowPlayingInfo = info
-            MPNowPlayingInfoCenter.default().playbackState = rate > 0 ? .playing : .paused
-        } else {
-            MPNowPlayingInfoCenter.default().nowPlayingInfo = info
-        }
-    }
-
-    func updateMetadata(for track: Track, duration: TimeInterval,"""),
 ])
-
-_np_path = root / "Sources/Coda/Core/Player/NowPlayingManager.swift"
-_np_text = _np_path.read_text(encoding="utf-8")
-_np_count = _np_text.count("MPNowPlayingInfoCenter.default().nowPlayingInfo = info") \
-    + _np_text.count("MPNowPlayingInfoCenter.default().nowPlayingInfo = self.info")
-# 统一入口内部保留 2 处直推, 其余全部改走 pushNowPlayingInfo()
-if _np_count < 8:
-    raise SystemExit(f"NowPlaying 推送点数量异常: {_np_count}")
-_np_text = _np_text.replace(
-    "MPNowPlayingInfoCenter.default().nowPlayingInfo = self.info",
-    "pushNowPlayingInfo()")
-# 只替换入口之外的 "= info": 入口在 updateMetadata 之前, 其后全部替换
-_head, _sep, _tail = _np_text.partition("    func updateMetadata(for track: Track")
-_tail = _tail.replace(
-    "MPNowPlayingInfoCenter.default().nowPlayingInfo = info",
-    "pushNowPlayingInfo()")
-_np_path.write_text(_head + _sep + _tail, encoding="utf-8")
-print("patched Sources/Coda/Core/Player/NowPlayingManager.swift (elapsed 统一刷新)")
 
 print("Coda 更新通道补丁完成")
