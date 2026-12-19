@@ -431,4 +431,123 @@ edit("Sources/Coda/Core/Storage/SettingsManager.swift", [
      "autoCheckUpdates = defaults.object(forKey: Keys.autoCheckUpdates) as? Bool ?? true"),
 ])
 
+
+# 8) CarPlay 快捷指令自动播放(Kan 本地自编版功能, v1.2.1 原版没有):
+# 快捷指令自动化「已连接 CarPlay -> 打开 Coda」打开 App 后, 检测
+# CarPlay 屏幕/音频路线/输入设备(CarUp/DiPlay 不一定走 carAudio),
+# 延迟重试三次自动播当前平台每日推荐; 已在播不打扰, 设置可关。
+edit("Sources/Coda/Core/Storage/SettingsManager.swift", [
+    ('        static let autoResumeOnHeadphonesReconnect = "settings.autoResumeOnHeadphonesReconnect"',
+     '        static let autoResumeOnHeadphonesReconnect = "settings.autoResumeOnHeadphonesReconnect"\n        static let carPlayAutoPlay = "settings.carPlayAutoPlay"'),
+    ("""    @Published var autoResumeOnHeadphonesReconnect: Bool {
+        didSet {
+            RunLog.setting("戴上耳机自动恢复播放", oldValue, autoResumeOnHeadphonesReconnect)
+            UserDefaults.standard.set(autoResumeOnHeadphonesReconnect, forKey: Keys.autoResumeOnHeadphonesReconnect)
+        }
+    }""",
+     """    @Published var autoResumeOnHeadphonesReconnect: Bool {
+        didSet {
+            RunLog.setting("戴上耳机自动恢复播放", oldValue, autoResumeOnHeadphonesReconnect)
+            UserDefaults.standard.set(autoResumeOnHeadphonesReconnect, forKey: Keys.autoResumeOnHeadphonesReconnect)
+        }
+    }
+
+    /// 连接 CarPlay(含 CarUp/DiPlay)打开 App 时自动播放每日推荐。
+    @Published var carPlayAutoPlay: Bool {
+        didSet {
+            UserDefaults.standard.set(carPlayAutoPlay, forKey: Keys.carPlayAutoPlay)
+        }
+    }"""),
+    ("        autoResumeOnHeadphonesReconnect = defaults.object(forKey: Keys.autoResumeOnHeadphonesReconnect) as? Bool ?? true",
+     "        autoResumeOnHeadphonesReconnect = defaults.object(forKey: Keys.autoResumeOnHeadphonesReconnect) as? Bool ?? true\n        carPlayAutoPlay = defaults.object(forKey: Keys.carPlayAutoPlay) as? Bool ?? true"),
+])
+
+edit("Sources/Coda/Features/Studio/StemModelsSettingsView.swift", [
+    ('        Section("音量、听歌统计与自定义定时") {',
+     """        Section("音量、听歌统计与自定义定时") {
+            #if os(iOS)
+            Toggle(isOn: $settings.carPlayAutoPlay) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("连接 CarPlay 自动播放")
+                    Text("快捷指令自动化打开 Coda 后，检测到 CarPlay（含 CarUp/DiPlay）自动播放每日推荐；已在播放不打扰")
+                        .font(Theme.Typography.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .tint(Theme.accent)
+            #endif"""),
+])
+
+edit("Sources/Coda/Core/Player/PlayerService.swift", [
+    ("""        NotificationCenter.default.addObserver(
+            forName: AVAudioSession.mediaServicesWereResetNotification,
+            object: AVAudioSession.sharedInstance(), queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.handleMediaServicesReset() }
+        }""",
+     """        NotificationCenter.default.addObserver(
+            forName: AVAudioSession.mediaServicesWereResetNotification,
+            object: AVAudioSession.sharedInstance(), queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.handleMediaServicesReset() }
+        }
+        // CarPlay 快捷指令自动播放: 打开 App / CarPlay 连接 / 外接屏接入时检测。
+        for name in [UIApplication.didBecomeActiveNotification,
+                     Notification.Name.codaCarPlayDidConnect,
+                     UIScreen.didConnectNotification] {
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.scheduleCarPlayAutoPlay() }
+            }
+        }
+        scheduleCarPlayAutoPlay()"""),
+    ("    func resumePlaybackReliably(reason: String) {",
+     """    #if os(iOS)
+    private var lastCarPlayAutoPlayAt: Date?
+
+    /// 是否连着车机: CarPlay 外接屏、carAudio 路线, 或车载设备名。
+    /// CarUp/DiPlay 是第三方 CarPlay, 路线不一定是 carAudio, 故多路检测。
+    private func isCarConnected() -> Bool {
+        if UIScreen.screens.count > 1 { return true }
+        let session = AVAudioSession.sharedInstance()
+        let outputs = session.currentRoute.outputs.map(\\.portType)
+        if outputs.contains(.carAudio) { return true }
+        let inputs = session.availableInputs?.map(\\.portType) ?? []
+        if inputs.contains(.carAudio) { return true }
+        let names = session.currentRoute.outputs.map { $0.portName.lowercased() }
+        let carHints = ["carplay", "carup", "diplay", "车载", "汽车", "车机"]
+        if names.contains(where: { name in carHints.contains { name.contains($0) } }) { return true }
+        return false
+    }
+
+    /// 延迟重试三次(连接初期路线/屏幕可能还没就绪), 已在播不打扰。
+    func scheduleCarPlayAutoPlay() {
+        guard SettingsManager.shared.carPlayAutoPlay, !isPlaying else { return }
+        if let last = lastCarPlayAutoPlayAt, Date().timeIntervalSince(last) < 60 { return }
+        for delay in [1.0, 3.0, 6.0] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+                MainActor.assumeIsolated {
+                    guard let self, SettingsManager.shared.carPlayAutoPlay,
+                          !self.isPlaying, self.isCarConnected() else { return }
+                    if let last = self.lastCarPlayAutoPlayAt,
+                       Date().timeIntervalSince(last) < 60 { return }
+                    self.lastCarPlayAutoPlayAt = Date()
+                    if self.hasCurrentTrack {
+                        self.resumePlaybackReliably(reason: "carplay-autoplay")
+                    } else {
+                        Task { @MainActor in
+                            if let tracks = try? await MusicLibrary.dailyRecommendSongs(),
+                               !tracks.isEmpty, !self.isPlaying {
+                                self.play(tracks: tracks, source: .daily, context: .daily)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    #endif
+
+    func resumePlaybackReliably(reason: String) {"""),
+])
+
 print("Coda 更新通道补丁完成")
