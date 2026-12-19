@@ -593,7 +593,6 @@ public enum CodaPlaybackBridge {
 
     /// URL Scheme 兜底: coda://play 播放, coda://toggle 播放/暂停,
     /// coda://pause 暂停。快捷指令「打开 URL」填 coda://play 即可触发。
-    @MainActor
     public static func handle(url: URL) {
         guard url.scheme?.lowercased() == "coda" else { return }
         let action = (url.host ?? url.path.trimmingCharacters(in: CharacterSet(charactersIn: "/")))
@@ -604,7 +603,7 @@ public enum CodaPlaybackBridge {
         case "toggle":
             Task { @MainActor in await togglePlayPause() }
         case "pause":
-            pause()
+            Task { @MainActor in pause() }
         default:
             break
         }
@@ -620,10 +619,7 @@ edit("Sources/iOS&iPadOS/CodaIOSApp.swift", [
         }""",
      """        WindowGroup {
             IOSMainWindow()
-                .onOpenURL { url in
-                    // coda://play 等 URL Scheme 兜底(快捷指令「打开 URL」可用)。
-                    CodaPlaybackBridge.handle(url: url)
-                }
+                .onOpenURL(perform: CodaPlaybackBridge.handle)
         }"""),
 ])
 
