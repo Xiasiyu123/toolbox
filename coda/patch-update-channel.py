@@ -614,7 +614,7 @@ public enum CodaPlaybackBridge {
 
 edit("Sources/iOS&iPadOS/CodaIOSApp.swift", [
     ("import SwiftUI\nimport CodaCore",
-     "import SwiftUI\nimport AppIntents\nimport CodaCore"),
+     "import SwiftUI\nimport CodaCore"),
     ("""        WindowGroup {
             IOSMainWindow()
         }""",
@@ -626,29 +626,6 @@ edit("Sources/iOS&iPadOS/CodaIOSApp.swift", [
                 }
         }"""),
 ])
-
-# App Intents 追加到 App 壳文件末尾(该文件已在 CodaIOS target 里,
-# 无需改工程文件; AppShortcutsProvider 必须在 App target 才会被系统发现)。
-_app_path = root / "Sources/iOS&iPadOS/CodaIOSApp.swift"
-_app_text = _app_path.read_text(encoding="utf-8")
-if "CodaPlayIntent" not in _app_text:
-    _app_text += '''
-
-// MARK: - 快捷指令(App Intents)
-
-struct CodaPlayIntent: AppIntent {
-    static let title: LocalizedStringResource = "打开并播放 Coda"
-    static let openAppWhenRun: Bool = true
-
-    func perform() async throws -> some IntentResult {
-        await CodaPlaybackBridge.play()
-        return .result()
-    }
-}
-
-'''
-    _app_path.write_text(_app_text, encoding="utf-8")
-    print("patched Sources/iOS&iPadOS/CodaIOSApp.swift (App Intents)")
 
 # 10) 修复连接 CarPlay 后进度条卡在前几秒不走:
 # 根源: 歌词/封面刷新把缓存的 info 字典整包推给系统, 里面
