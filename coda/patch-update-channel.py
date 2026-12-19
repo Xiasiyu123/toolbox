@@ -640,23 +640,12 @@ struct CodaPlayIntent: AppIntent {
     static let title: LocalizedStringResource = "打开并播放 Coda"
     static let openAppWhenRun: Bool = true
 
-    @MainActor
     func perform() async throws -> some IntentResult {
         await CodaPlaybackBridge.play()
         return .result()
     }
 }
 
-struct CodaTogglePlayPauseIntent: AppIntent {
-    static let title: LocalizedStringResource = "播放/暂停 Coda"
-    static let openAppWhenRun: Bool = true
-
-    @MainActor
-    func perform() async throws -> some IntentResult {
-        await CodaPlaybackBridge.togglePlayPause()
-        return .result()
-    }
-}
 '''
     _app_path.write_text(_app_text, encoding="utf-8")
     print("patched Sources/iOS&iPadOS/CodaIOSApp.swift (App Intents)")
