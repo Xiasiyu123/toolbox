@@ -619,7 +619,6 @@ edit("Sources/iOS&iPadOS/CodaIOSApp.swift", [
         }""",
      """        WindowGroup {
             IOSMainWindow()
-                .onOpenURL(perform: CodaPlaybackBridge.handle)
         }"""),
 ])
 
