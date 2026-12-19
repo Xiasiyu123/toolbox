@@ -550,4 +550,211 @@ edit("Sources/Coda/Core/Player/PlayerService.swift", [
     func resumePlaybackReliably(reason: String) {"""),
 ])
 
+# 9) 快捷指令支持(Kan 反馈快捷指令里找不到 Coda):
+# v1.2.1 原版没有 App Intents, Info.plist 只有 coda URL scheme 声明
+# 但没有处理函数, 所以快捷指令动作里搜不到、coda:// 打开也不播放。
+# 加公开桥接(CodaCore 内部 PlayerService 供 App 壳调用)+ App 壳里的
+# AppIntent/AppShortcutsProvider(中文标题)+ onOpenURL 处理 coda://play。
+write("Sources/Coda/Core/Player/CodaPlaybackBridge.swift", '''import Foundation
+
+/// 供 iOS App 壳的快捷指令(App Intents)与 URL Scheme 调用的公开桥接。
+/// PlayerService 是 CodaCore 内部类型, App 壳 target 访问不到, 故经此转发。
+public enum CodaPlaybackBridge {
+    /// 打开并播放: 已在播不打扰; 有当前歌曲续播; 没有则播每日推荐。
+    @MainActor
+    public static func play() async {
+        let player = PlayerService.shared
+        guard !player.isPlaying else { return }
+        if player.hasCurrentTrack {
+            player.resumePlaybackReliably(reason: "shortcut-play")
+            return
+        }
+        if let tracks = try? await MusicLibrary.dailyRecommendSongs(),
+           !tracks.isEmpty, !player.isPlaying {
+            player.play(tracks: tracks, source: .daily, context: .daily)
+        }
+    }
+
+    /// 播放/暂停切换; 没有当前歌曲时等同打开并播放。
+    @MainActor
+    public static func togglePlayPause() async {
+        let player = PlayerService.shared
+        if player.hasCurrentTrack {
+            player.togglePlayPause()
+        } else {
+            await play()
+        }
+    }
+
+    @MainActor
+    public static func pause() {
+        PlayerService.shared.pause()
+    }
+
+    /// URL Scheme 兜底: coda://play 播放, coda://toggle 播放/暂停,
+    /// coda://pause 暂停。快捷指令「打开 URL」填 coda://play 即可触发。
+    @MainActor
+    public static func handle(url: URL) {
+        guard url.scheme?.lowercased() == "coda" else { return }
+        let action = (url.host ?? url.path.trimmingCharacters(in: CharacterSet(charactersIn: "/")))
+            .lowercased()
+        switch action {
+        case "play", "":
+            Task { @MainActor in await play() }
+        case "toggle":
+            Task { @MainActor in await togglePlayPause() }
+        case "pause":
+            pause()
+        default:
+            break
+        }
+    }
+}
+''')
+
+edit("Sources/iOS&iPadOS/CodaIOSApp.swift", [
+    ("import SwiftUI\nimport CodaCore",
+     "import SwiftUI\nimport AppIntents\nimport CodaCore"),
+    ("""        WindowGroup {
+            IOSMainWindow()
+        }""",
+     """        WindowGroup {
+            IOSMainWindow()
+                .onOpenURL { url in
+                    // coda://play 等 URL Scheme 兜底(快捷指令「打开 URL」可用)。
+                    CodaPlaybackBridge.handle(url: url)
+                }
+        }"""),
+])
+
+# App Intents 追加到 App 壳文件末尾(该文件已在 CodaIOS target 里,
+# 无需改工程文件; AppShortcutsProvider 必须在 App target 才会被系统发现)。
+_app_path = root / "Sources/iOS&iPadOS/CodaIOSApp.swift"
+_app_text = _app_path.read_text(encoding="utf-8")
+if "CodaPlayIntent" not in _app_text:
+    _app_text += '''
+
+// MARK: - 快捷指令(App Intents)
+
+/// 「打开并播放 Coda」: 快捷指令自动化(CarPlay 连接等)或手动运行,
+/// 打开 App 并自动播放(续播当前歌曲, 没有则播每日推荐)。
+struct CodaPlayIntent: AppIntent {
+    static var title: LocalizedStringResource = "打开并播放 Coda"
+    static var description = IntentDescription("打开 Coda 并自动播放音乐（续播当前歌曲，没有则播放每日推荐）")
+    static var openAppWhenRun: Bool = true
+
+    func perform() async throws -> some IntentResult {
+        await CodaPlaybackBridge.play()
+        return .result()
+    }
+}
+
+/// 「播放/暂停 Coda」。
+struct CodaTogglePlayPauseIntent: AppIntent {
+    static var title: LocalizedStringResource = "播放/暂停 Coda"
+    static var description = IntentDescription("切换 Coda 的播放/暂停状态")
+    static var openAppWhenRun: Bool = true
+
+    func perform() async throws -> some IntentResult {
+        await CodaPlaybackBridge.togglePlayPause()
+        return .result()
+    }
+}
+
+/// 注册到系统快捷指令: 装新版并打开一次 Coda 后, 在快捷指令 App
+/// 搜索「Coda」即可看到「打开并播放」「播放/暂停」两个动作。
+struct CodaAppShortcuts: AppShortcutsProvider {
+    static var appShortcuts: [AppShortcut] {
+        AppShortcut(
+            intent: CodaPlayIntent(),
+            phrases: [
+                "用 \\(.applicationName) 播放音乐",
+                "打开 \\(.applicationName) 并播放",
+            ],
+            shortTitle: "打开并播放",
+            systemImageName: "play.circle.fill"
+        )
+        AppShortcut(
+            intent: CodaTogglePlayPauseIntent(),
+            phrases: [
+                "用 \\(.applicationName) 播放或暂停",
+                "\\(.applicationName) 播放暂停",
+            ],
+            shortTitle: "播放/暂停",
+            systemImageName: "playpause.fill"
+        )
+    }
+}
+'''
+    _app_path.write_text(_app_text, encoding="utf-8")
+    print("patched Sources/iOS&iPadOS/CodaIOSApp.swift (App Intents)")
+
+# 10) 修复连接 CarPlay 后进度条卡在前几秒不走:
+# 根源: 歌词/封面刷新把缓存的 info 字典整包推给系统, 里面
+# ElapsedPlaybackTime 是切歌时那一刻的旧值(前几秒), 系统按
+# elapsed+rate 外推, 每推一次进度就被拉回旧值; CarPlay 歌词刷新
+# 频繁, 于是进度条一直卡在开头。改法: 所有推送走统一入口,
+# 推送前用 livePlaybackTime 刷新 elapsed/rate 并同步锚点;
+# CarPlay 连接时强制全量刷新一次(原来只刷歌词, 标题没变就早退)。
+edit("Sources/Coda/Core/Player/NowPlayingManager.swift", [
+    ("""        CarPlayConnector.shared.$isConnected
+            .removeDuplicates()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                self?.refreshBluetoothLyricsState(immediate: true)
+            }""",
+     """        CarPlayConnector.shared.$isConnected
+            .removeDuplicates()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] connected in
+                guard let self else { return }
+                if connected, let player = self.player {
+                    // 连接 CarPlay 后强制推一次最新 elapsed/rate,
+                    // 否则车机进度条停在连接前那一刻不走。
+                    self.forceRefresh(player: player)
+                }
+                self.refreshBluetoothLyricsState(immediate: true)
+            }"""),
+    ("    func updateMetadata(for track: Track, duration: TimeInterval,",
+     """    /// 统一推送入口: 推送前刷新 elapsed/rate 为当前实时值。
+    /// 直接推缓存 info 会把旧 elapsed(切歌时前几秒)反复发给系统,
+    /// CarPlay/锁屏进度条被拉回开头卡住不动。
+    private func pushNowPlayingInfo() {
+        if let player, !info.isEmpty {
+            let rate = player.isPlaying
+                ? Double(AudioStudioManager.shared.tuning.effectivePlaybackRate) : 0.0
+            let elapsed = player.livePlaybackTime
+            info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = elapsed
+            info[MPNowPlayingInfoPropertyPlaybackRate] = rate
+            lastElapsedPushUptime = ProcessInfo.processInfo.systemUptime
+            lastElapsedPushValue = elapsed
+            lastElapsedPushRate = rate
+            MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+            MPNowPlayingInfoCenter.default().playbackState = rate > 0 ? .playing : .paused
+        } else {
+            MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+        }
+    }
+
+    func updateMetadata(for track: Track, duration: TimeInterval,"""),
+])
+
+_np_path = root / "Sources/Coda/Core/Player/NowPlayingManager.swift"
+_np_text = _np_path.read_text(encoding="utf-8")
+_np_count = _np_text.count("MPNowPlayingInfoCenter.default().nowPlayingInfo = info") \
+    + _np_text.count("MPNowPlayingInfoCenter.default().nowPlayingInfo = self.info")
+# 统一入口内部保留 2 处直推, 其余全部改走 pushNowPlayingInfo()
+if _np_count < 8:
+    raise SystemExit(f"NowPlaying 推送点数量异常: {_np_count}")
+_np_text = _np_text.replace(
+    "MPNowPlayingInfoCenter.default().nowPlayingInfo = self.info",
+    "pushNowPlayingInfo()")
+# 只替换入口之外的 "= info": 入口在 updateMetadata 之前, 其后全部替换
+_head, _sep, _tail = _np_text.partition("    func updateMetadata(for track: Track")
+_tail = _tail.replace(
+    "MPNowPlayingInfoCenter.default().nowPlayingInfo = info",
+    "pushNowPlayingInfo()")
+_np_path.write_text(_head + _sep + _tail, encoding="utf-8")
+print("patched Sources/Coda/Core/Player/NowPlayingManager.swift (elapsed 统一刷新)")
+
 print("Coda 更新通道补丁完成")
