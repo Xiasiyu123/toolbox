@@ -550,6 +550,67 @@ edit("Sources/Coda/Core/Player/PlayerService.swift", [
     func resumePlaybackReliably(reason: String) {"""),
 ])
 
+# 9) 快捷指令: 公开桥接 + coda://play + 一个 public AppIntent
+# (网上成熟写法: Release 版 intent 标 public + isDiscoverable,
+#  放在 App target; phrases/AppShortcutsProvider 易触发元数据问题先不用)
+write("Sources/Coda/Core/Player/CodaPlaybackBridge.swift", '''import Foundation
+
+public enum CodaPlaybackBridge {
+    @MainActor
+    public static func play() async {
+        let player = PlayerService.shared
+        guard !player.isPlaying else { return }
+        if player.hasCurrentTrack {
+            player.resumePlaybackReliably(reason: "shortcut-play")
+            return
+        }
+        if let tracks = try? await MusicLibrary.dailyRecommendSongs(),
+           !tracks.isEmpty, !player.isPlaying {
+            player.play(tracks: tracks, source: .daily, context: .daily)
+        }
+    }
+
+    public static func handle(url: URL) {
+        guard url.scheme?.lowercased() == "coda" else { return }
+        Task { @MainActor in await play() }
+    }
+}
+''')
+
+edit("Sources/iOS&iPadOS/CodaIOSApp.swift", [
+    ("import SwiftUI\nimport CodaCore",
+     "import SwiftUI\nimport AppIntents\nimport CodaCore"),
+    ("""        WindowGroup {
+            IOSMainWindow()
+        }""",
+     """        WindowGroup {
+            IOSMainWindow()
+                .onOpenURL { url in
+                    CodaPlaybackBridge.handle(url: url)
+                }
+        }"""),
+])
+
+_app_path = root / "Sources/iOS&iPadOS/CodaIOSApp.swift"
+_app_text = _app_path.read_text(encoding="utf-8")
+if "CodaPlayIntent" not in _app_text:
+    _app_text += '''
+
+public struct CodaPlayIntent: AppIntent {
+    public static var title: LocalizedStringResource = "打开并播放 Coda"
+    public static var isDiscoverable: Bool = true
+    public static var openAppWhenRun: Bool = true
+    public init() {}
+    public func perform() async throws -> some IntentResult {
+        await CodaPlaybackBridge.play()
+        return .result()
+    }
+}
+'''
+    _app_path.write_text(_app_text, encoding="utf-8")
+    print("patched CodaIOSApp.swift (App Intent)")
+
+
 # 10) 修复连接 CarPlay 后进度条卡在前几秒不走:
 # 根源: 歌词/封面刷新把缓存的 info 字典整包推给系统, 里面
 # ElapsedPlaybackTime 是切歌时那一刻的旧值(前几秒), 系统按
