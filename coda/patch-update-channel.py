@@ -639,10 +639,11 @@ if "CodaPlayIntent" not in _app_text:
 /// 「打开并播放 Coda」: 快捷指令自动化(CarPlay 连接等)或手动运行,
 /// 打开 App 并自动播放(续播当前歌曲, 没有则播每日推荐)。
 struct CodaPlayIntent: AppIntent {
-    static var title: LocalizedStringResource = "打开并播放 Coda"
-    static var description = IntentDescription("打开 Coda 并自动播放音乐（续播当前歌曲，没有则播放每日推荐）")
-    static var openAppWhenRun: Bool = true
+    static let title: LocalizedStringResource = "打开并播放 Coda"
+    static let description = IntentDescription("打开 Coda 并自动播放音乐（续播当前歌曲，没有则播放每日推荐）")
+    static let openAppWhenRun: Bool = true
 
+    @MainActor
     func perform() async throws -> some IntentResult {
         await CodaPlaybackBridge.play()
         return .result()
@@ -651,10 +652,11 @@ struct CodaPlayIntent: AppIntent {
 
 /// 「播放/暂停 Coda」。
 struct CodaTogglePlayPauseIntent: AppIntent {
-    static var title: LocalizedStringResource = "播放/暂停 Coda"
-    static var description = IntentDescription("切换 Coda 的播放/暂停状态")
-    static var openAppWhenRun: Bool = true
+    static let title: LocalizedStringResource = "播放/暂停 Coda"
+    static let description = IntentDescription("切换 Coda 的播放/暂停状态")
+    static let openAppWhenRun: Bool = true
 
+    @MainActor
     func perform() async throws -> some IntentResult {
         await CodaPlaybackBridge.togglePlayPause()
         return .result()
