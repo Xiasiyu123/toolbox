@@ -636,11 +636,8 @@ if "CodaPlayIntent" not in _app_text:
 
 // MARK: - 快捷指令(App Intents)
 
-/// 「打开并播放 Coda」: 快捷指令自动化(CarPlay 连接等)或手动运行,
-/// 打开 App 并自动播放(续播当前歌曲, 没有则播每日推荐)。
 struct CodaPlayIntent: AppIntent {
     static let title: LocalizedStringResource = "打开并播放 Coda"
-    static let description = IntentDescription("打开 Coda 并自动播放音乐（续播当前歌曲，没有则播放每日推荐）")
     static let openAppWhenRun: Bool = true
 
     @MainActor
@@ -650,41 +647,14 @@ struct CodaPlayIntent: AppIntent {
     }
 }
 
-/// 「播放/暂停 Coda」。
 struct CodaTogglePlayPauseIntent: AppIntent {
     static let title: LocalizedStringResource = "播放/暂停 Coda"
-    static let description = IntentDescription("切换 Coda 的播放/暂停状态")
     static let openAppWhenRun: Bool = true
 
     @MainActor
     func perform() async throws -> some IntentResult {
         await CodaPlaybackBridge.togglePlayPause()
         return .result()
-    }
-}
-
-/// 注册到系统快捷指令: 装新版并打开一次 Coda 后, 在快捷指令 App
-/// 搜索「Coda」即可看到「打开并播放」「播放/暂停」两个动作。
-struct CodaAppShortcuts: AppShortcutsProvider {
-    static var appShortcuts: [AppShortcut] {
-        AppShortcut(
-            intent: CodaPlayIntent(),
-            phrases: [
-                "用 \\(.applicationName) 播放音乐",
-                "打开 \\(.applicationName) 并播放",
-            ],
-            shortTitle: "打开并播放",
-            systemImageName: "play.circle.fill"
-        )
-        AppShortcut(
-            intent: CodaTogglePlayPauseIntent(),
-            phrases: [
-                "用 \\(.applicationName) 播放或暂停",
-                "\\(.applicationName) 播放暂停",
-            ],
-            shortTitle: "播放/暂停",
-            systemImageName: "playpause.fill"
-        )
     }
 }
 '''
