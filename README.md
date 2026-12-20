@@ -6,10 +6,10 @@ Kan 自用的两个软件放在同一个仓库里，分别编译、分别安装�
 
 ## ⬇️ 安装包下载（点开直接下）
 
-| 软件 | iOS 版 | Mac 版 |
-|---|---|---|
-| **追个漫**（追漫） | [zhuigeman-iOS.ipa](https://github.com/Xiasiyu123/toolbox/releases/download/latest/zhuigeman-iOS.ipa) | [zhuigeman-Mac.dmg](https://github.com/Xiasiyu123/toolbox/releases/download/latest/zhuigeman-Mac.dmg) |
-| **Coda 1.2.1**（音乐） | [Coda-iOS.ipa](https://github.com/Xiasiyu123/toolbox/releases/download/latest/Coda-iOS.ipa) | [Coda-Mac-1.2.1-toolbox.zip](https://github.com/Xiasiyu123/toolbox/releases/download/latest/Coda-Mac-1.2.1-toolbox.zip) |
+| 软件 | iOS 版 | Mac 版 | 安卓 TV 版 |
+|---|---|---|---|
+| **追个漫**（追漫） | [zhuigeman-iOS.ipa](https://github.com/Xiasiyu123/toolbox/releases/download/latest/zhuigeman-iOS.ipa) | [zhuigeman-Mac.dmg](https://github.com/Xiasiyu123/toolbox/releases/download/latest/zhuigeman-Mac.dmg) | [zhuigeman-tv.apk](https://github.com/Xiasiyu123/toolbox/releases/download/latest/zhuigeman-tv.apk) |
+| **Coda 1.2.1**（音乐） | [Coda-iOS.ipa](https://github.com/Xiasiyu123/toolbox/releases/download/latest/Coda-iOS.ipa) | [Coda-Mac-1.2.1-toolbox.zip](https://github.com/Xiasiyu123/toolbox/releases/download/latest/Coda-Mac-1.2.1-toolbox.zip) | — |
 
 iOS 版是未签名 IPA，需自签安装；Mac 版拖到应用程序，被拦就右键解除拦截。全部版本见 [Releases](https://github.com/Xiasiyu123/toolbox/releases)。
 
