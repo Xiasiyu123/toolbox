@@ -98,7 +98,7 @@ object Updater {
         @Suppress("DEPRECATION")
         val progress = ProgressDialog(act).apply {
             setTitle("下载更新"); setMessage("连接中…")
-            setProgressStyle(ProgressDialog.STYLE_HORIZONTAL)
+            setProgressStyle(ProgressDialog.STYLE_HORIZONTAL); max = 100
             setCancelable(false); show()
         }
         pool.execute {
@@ -113,14 +113,26 @@ object Updater {
                     }
                     if (conn.responseCode != 200) { lastErr = "HTTP ${conn.responseCode}"; continue }
                     val total = conn.contentLengthLong
+                    val t0 = System.currentTimeMillis()
+                    var lastUi = 0L
                     conn.inputStream.use { input ->
                         file.outputStream().use { out ->
                             val buf = ByteArray(64 * 1024); var done = 0L; var n: Int
                             while (input.read(buf).also { n = it } > 0) {
                                 out.write(buf, 0, n); done += n
-                                if (total > 0) {
-                                    val pct = (done * 100 / total).toInt()
-                                    act.runOnUiThread { progress.progress = pct }
+                                val now = System.currentTimeMillis()
+                                if (now - lastUi > 200) {
+                                    lastUi = now
+                                    val pct = if (total > 0) (done * 100 / total).toInt() else 0
+                                    val mb = done / 1048576.0
+                                    val totalMb = total / 1048576.0
+                                    val speed = done / 1024.0 / maxOf(1L, now - t0) * 1000
+                                    act.runOnUiThread {
+                                        progress.progress = pct
+                                        progress.setMessage(
+                                            if (total > 0) "$pct% · %.1f/%.1f MB · %.0f KB/s".format(mb, totalMb, speed)
+                                            else "%.1f MB · %.0f KB/s".format(mb, speed))
+                                    }
                                 }
                             }
                         }

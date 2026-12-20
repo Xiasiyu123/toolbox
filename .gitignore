@@ -4,3 +4,5 @@
 kanime/build/
 kanime/build-mac/
 coda/.build/
+
+signing/*.keystore

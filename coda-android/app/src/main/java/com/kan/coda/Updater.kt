@@ -2,6 +2,7 @@ package com.kan.coda
 
 import android.app.Activity
 import android.app.AlertDialog
+import android.app.ProgressDialog
 import android.content.Intent
 import android.net.Uri
 import android.os.Handler
@@ -19,7 +20,7 @@ import kotlin.concurrent.thread
  * 有新版弹窗带更新说明，点下载 APK 并调起安装。
  */
 object Updater {
-    const val CURRENT_VERSION = "2.1.0"
+    const val CURRENT_VERSION = "2.1.1"
     private val main = Handler(Looper.getMainLooper())
 
     private val notesUrls = listOf(
@@ -91,7 +92,12 @@ object Updater {
     }
 
     private fun downloadAndInstall(activity: Activity) {
-        Toast.makeText(activity, "正在下载更新…", Toast.LENGTH_LONG).show()
+        @Suppress("DEPRECATION")
+        val progress = ProgressDialog(activity).apply {
+            setTitle("下载更新"); setMessage("连接中…")
+            setProgressStyle(ProgressDialog.STYLE_HORIZONTAL)
+            max = 100; setCancelable(false); show()
+        }
         thread {
             var file: File? = null
             var err = ""
@@ -99,14 +105,42 @@ object Updater {
                 try {
                     val c = URL(url).openConnection() as HttpURLConnection
                     c.connectTimeout = 15000; c.readTimeout = 60000
+                    c.instanceFollowRedirects = true
                     c.setRequestProperty("User-Agent", "Coda-Android/$CURRENT_VERSION")
+                    if (c.responseCode != 200) { err = "HTTP ${c.responseCode}"; continue }
+                    val total = c.contentLengthLong
                     val out = File(activity.cacheDir, "Coda-Android.apk")
-                    c.inputStream.use { input -> out.outputStream().use { input.copyTo(it) } }
+                    val t0 = System.currentTimeMillis()
+                    var done = 0L; var lastUi = 0L
+                    c.inputStream.use { input ->
+                        out.outputStream().use { o ->
+                            val buf = ByteArray(64 * 1024); var n: Int
+                            while (input.read(buf).also { n = it } > 0) {
+                                o.write(buf, 0, n); done += n
+                                val now = System.currentTimeMillis()
+                                if (now - lastUi > 200) {
+                                    lastUi = now
+                                    val pct = if (total > 0) (done * 100 / total).toInt() else 0
+                                    val mb = done / 1048576.0
+                                    val totalMb = total / 1048576.0
+                                    val speed = done / 1024.0 / maxOf(1L, now - t0) * 1000
+                                    main.post {
+                                        progress.progress = pct
+                                        progress.setMessage(
+                                            if (total > 0) "$pct% · %.1f/%.1f MB · %.0f KB/s".format(mb, totalMb, speed)
+                                            else "%.1f MB · %.0f KB/s".format(mb, speed))
+                                    }
+                                }
+                            }
+                        }
+                    }
                     c.disconnect()
                     if (out.length() > 100_000) { file = out; break }
+                    err = "文件不完整"
                 } catch (e: Exception) { err = e.message ?: "" }
             }
             main.post {
+                progress.dismiss()
                 if (activity.isFinishing) return@post
                 val apk = file
                 if (apk == null) {

@@ -2,6 +2,16 @@ plugins {
     id "com.android.application"
     id "org.jetbrains.kotlin.android"
 }
+
+// 固定发布签名：keystore 以 base64 文本存仓库根目录 signing/，配置期解码。
+// 之前用 signingConfigs.debug，Actions 每台机器随机生成，导致覆盖安装签名不一致。
+def releaseKeystore = new File(rootProject.projectDir.parentFile, "signing/toolbox-release.keystore")
+if (!releaseKeystore.exists()) {
+    releaseKeystore.parentFile.mkdirs()
+    def b64 = new File(rootProject.projectDir.parentFile, "signing/toolbox-release.keystore.b64").text
+    releaseKeystore.bytes = b64.replaceAll(/\s/, "").decodeBase64()
+}
+
 android {
     namespace "com.kan.zhuigeman"
     compileSdk 34
@@ -9,12 +19,20 @@ android {
         applicationId "com.kan.zhuigeman"
         minSdk 21
         targetSdk 34
-        versionCode 5
-        versionName "1.0.4"
+        versionCode 6
+        versionName "1.0.5"
+    }
+    signingConfigs {
+        release {
+            storeFile releaseKeystore
+            storePassword "kan-toolbox-release"
+            keyAlias "toolbox"
+            keyPassword "kan-toolbox-release"
+        }
     }
     buildTypes {
         release {
-            signingConfig signingConfigs.debug
+            signingConfig signingConfigs.release
             minifyEnabled false
         }
     }
