@@ -46,6 +46,13 @@ object Ui {
             if (dark) Color.argb(70, 255, 255, 255) else Color.argb(160, 255, 255, 255))
     }
 
+    /** 分组卡片：白/深灰填充 + 细描边（iOS grouped list） */
+    fun glass(c: Context, radiusDp: Int = 14): GradientDrawable = GradientDrawable().apply {
+        cornerRadius = dp(c, radiusDp).toFloat()
+        setColor(glassColor())
+        setStroke(dp(c, 1).coerceAtLeast(1), SEP)
+    }
+
     fun dp(c: Context, v: Int) = (v * c.resources.displayMetrics.density).toInt()
 
     /** 彩色渐变背景（玻璃需要有色彩透出） */
