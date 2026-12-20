@@ -1,7 +1,7 @@
 {
   "coda": {
     "date": "2026-12-20",
-    "notes": "CarPlay 显示调整：上面大字显示当前歌词、下面小字显示歌名和歌手，并带播放时间（如 1:23/4:05，每秒更新）。修复微信发语音容易断触：被微信/通话打断时不再中途抢回音频，等结束后再恢复播放。",
+    "notes": "CarPlay 播放时间修复：进度条两端时间不显示，改为把时间拼在下行最前面（如 1:23/4:05 · 歌名 - 歌手，每秒更新），不再依赖 CarPlay 检测（CarUp 下检测不到导致旧版时间被去掉）。上面大字歌词、下面小字歌名保持不变。",
     "updatedAt": "2026-12-20T13:15:23Z",
     "downloads": {
       "ios": "https://gh-proxy.com/https://github.com/Xiasiyu123/toolbox/releases/download/latest/Coda-iOS.ipa",

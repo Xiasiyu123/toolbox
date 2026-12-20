@@ -711,10 +711,19 @@ edit("Sources/Coda/Core/Player/NowPlayingManager.swift", [
                     ? Double(AudioStudioManager.shared.tuning.effectivePlaybackRate) : 0.0
             }
         }
-        // CarPlay 仪表盘卡片系统不显示播放时间数字(Kan 实机确认),
-        // 把时间拼进下行「歌名 - 歌手 · 1:23/4:05」, 每秒 tick 更新;
-        // 非 CarPlay 时去掉后缀, 锁屏保持干净。先剥旧后缀防叠加。
+        // CarPlay 仪表盘卡片系统不显示播放时间数字(Kan 实机确认)。
+        // 根源: CarUp 下 CarPlayConnector.shared.isConnected 为 false,
+        // 旧版以它为条件拼时间后缀, 后缀被去掉不显示。改: 不依赖
+        // CarPlay 检测, 时间无条件拼进下行最前面
+        // 「1:23/4:05 · 歌名 - 歌手」, 每秒 tick 更新。先剥旧
+        // 前缀/后缀防叠加。
         if var artist = info[MPMediaItemPropertyArtist] as? String {
+            if let range = artist.range(of: " · ") {
+                let prefix = artist[..<range.lowerBound]
+                if prefix.contains("/") && prefix.contains(":") {
+                    artist = String(artist[range.upperBound...])
+                }
+            }
             if let range = artist.range(of: " · ", options: .backwards) {
                 let suffix = artist[range.upperBound...]
                 if suffix.contains("/") && suffix.contains(":") {
@@ -722,11 +731,21 @@ edit("Sources/Coda/Core/Player/NowPlayingManager.swift", [
                 }
             }
             #if os(iOS)
-            if CarPlayConnector.shared.isConnected && clockDuration > 0 {
-                artist += " · \(Self.codaClockText(clockElapsed))/\(Self.codaClockText(clockDuration))"
+            if clockDuration > 0 {
+                artist = "\(Self.codaClockText(clockElapsed))/\(Self.codaClockText(clockDuration)) · " + artist
             }
             #endif
             info[MPMediaItemPropertyArtist] = artist
+        }
+        // 三件套兜底齐全: duration/elapsed/rate 缺一不可
+        if info[MPMediaItemPropertyPlaybackDuration] == nil, clockDuration > 0 {
+            info[MPMediaItemPropertyPlaybackDuration] = clockDuration
+        }
+        if info[MPNowPlayingInfoPropertyElapsedPlaybackTime] == nil {
+            info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = clockElapsed
+        }
+        if info[MPNowPlayingInfoPropertyPlaybackRate] == nil {
+            info[MPNowPlayingInfoPropertyPlaybackRate] = (player?.isPlaying == true) ? 1.0 : 0.0
         }
         info[MPNowPlayingInfoPropertyDefaultPlaybackRate] = 1.0
         info.removeValue(forKey: MPNowPlayingInfoPropertyIsLiveStream)
