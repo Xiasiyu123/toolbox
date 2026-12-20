@@ -33,6 +33,7 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Ui.init(this)
+        Api.appContext = applicationContext
         Api.preferred = Store.source(this)
         Api.quality = Store.quality(this)
         if (android.os.Build.VERSION.SDK_INT >= 33)
@@ -104,7 +105,7 @@ class MainActivity : Activity() {
         // 底部页签
         val tabs = Ui.row(this).apply { background = Ui.glass(this@MainActivity, 0)
             setPadding(0, Ui.dp(this@MainActivity, 6), 0, Ui.dp(this@MainActivity, 10)) }
-        listOf("home" to "首页", "fav" to "收藏", "history" to "历史", "settings" to "设置").forEach { (key, label) ->
+        listOf("home" to "推荐", "explore" to "探索", "library" to "音乐库").forEach { (key, label) ->
             val tv = Ui.text(this, label, 15f, Ui.SUB, true).apply {
                 gravity = Gravity.CENTER
                 layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
@@ -142,12 +143,71 @@ class MainActivity : Activity() {
         }
         when (key) {
             "home" -> loadChart(charts[0])
-            "fav" -> { titleView.text = "我的收藏"; showSongs(Store.favorites(this), "还没有收藏，点歌曲右侧 ♥ 收藏") }
-            "history" -> { titleView.text = "最近播放"; showSongs(Store.history(this), "还没有播放记录") }
-            "settings" -> { titleView.text = "设置"; showSettings() }
+            "explore" -> loadChart(charts[1])
+            "library" -> { titleView.text = "音乐库"; showLibrary() }
         }
     }
 
+
+    // ---------- 音乐库（仿 iOS：收藏/历史/插件/设置入口） ----------
+    private fun showLibrary() {
+        listBox.removeAllViews()
+        listBox.addView(settingRow("♥ 喜欢的歌曲", "${Store.favorites(this).size} 首") {
+            titleView.text = "喜欢的歌曲"; showSongs(Store.favorites(this), "还没有收藏，点歌曲右侧 ♥ 收藏") })
+        listBox.addView(settingRow("最近播放", "${Store.history(this).size} 首") {
+            titleView.text = "最近播放"; showSongs(Store.history(this), "还没有播放记录") })
+        listBox.addView(settingRow("插件", "${Plugins.list(this).size} 个 ›") {
+            titleView.text = "插件"; showPlugins() })
+        listBox.addView(settingRow("设置", "›") { titleView.text = "设置"; showSettings() })
+    }
+
+    // ---------- 插件页（兼容 iOS .codaplugin） ----------
+    private fun showPlugins() {
+        listBox.removeAllViews()
+        val plugins = Plugins.list(this)
+        if (plugins.isEmpty())
+            listBox.addView(Ui.text(this, "还没有插件。Coda 不内置平台，音乐平台由插件提供，导入 iOS 版同款 .codaplugin 即可。", 14f, Ui.SUB)
+                .apply { maxLines = 4; setPadding(Ui.dp(this@MainActivity,6), Ui.dp(this@MainActivity,10), Ui.dp(this@MainActivity,6), Ui.dp(this@MainActivity,14)) })
+        plugins.forEach { pl ->
+            val on = Plugins.isEnabled(this, pl.id)
+            listBox.addView(settingRow("${pl.name} ${pl.version}",
+                (if (pl.sources.isNotEmpty()) pl.sources.joinToString("/") + " · " else "") + if (on) "已启用" else "已停用") {
+                Plugins.setEnabled(this, pl.id, !on); showPlugins() })
+            listBox.addView(settingRow("删除 ${pl.name}", "✕") { Plugins.delete(this, pl); showPlugins() })
+        }
+        listBox.addView(settingRow("从文件导入插件", ".codaplugin ›") {
+            val i = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                type = "*/*"; addCategory(Intent.CATEGORY_OPENABLE) }
+            startActivityForResult(i, 42)
+        })
+        listBox.addView(settingRow("从网址安装插件", "›") {
+            val input = EditText(this).apply { hint = "https://…/xxx.codaplugin" }
+            android.app.AlertDialog.Builder(this).setTitle("从网址安装插件").setView(input)
+                .setPositiveButton("安装") { _, _ ->
+                    val url = input.text.toString().trim()
+                    if (url.isNotEmpty()) thread {
+                        val msg = try { "已安装 " + Plugins.installFromUrl(this, url) }
+                            catch (e: Exception) { "安装失败：${e.message}" }
+                        main.post { Toast.makeText(this, msg, Toast.LENGTH_LONG).show(); showPlugins() }
+                    }
+                }.setNegativeButton("取消", null).show()
+        })
+    }
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == 42 && resultCode == RESULT_OK) {
+            val uri = data?.data ?: return
+            thread {
+                val msg = try {
+                    val bytes = contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                        ?: throw Exception("读不到文件")
+                    "已安装 " + Plugins.install(this, bytes)
+                } catch (e: Exception) { "导入失败：${e.message}" }
+                main.post { Toast.makeText(this, msg, Toast.LENGTH_LONG).show(); showPlugins() }
+            }
+        }
+    }
 
     // ---------- 设置页 ----------
     private fun settingRow(label: String, value: String, onClick: () -> Unit): View {
@@ -164,8 +224,12 @@ class MainActivity : Activity() {
         return row
     }
 
+    private fun sectionTitle(t: String) = Ui.text(this, t, 15f, Ui.SUB, true).apply {
+        setPadding(Ui.dp(this@MainActivity, 6), Ui.dp(this@MainActivity, 16), 0, Ui.dp(this@MainActivity, 8)) }
+
     private fun showSettings() {
         listBox.removeAllViews()
+        listBox.addView(sectionTitle("外观主题"))
         listBox.addView(settingRow("音源", if (Store.source(this) == "netease") "网易云" else "酷我") {
             val next = if (Store.source(this) == "netease") "kuwo" else "netease"
             Store.setSource(this, next); Api.preferred = next; showSettings()
@@ -174,14 +238,19 @@ class MainActivity : Activity() {
             val next = if (Store.quality(this) == "128kmp3") "320kmp3" else "128kmp3"
             Store.setQuality(this, next); Api.quality = next; showSettings()
         })
+        listBox.addView(sectionTitle("播放、音效与歌单"))
         listBox.addView(settingRow("歌词", if (Store.lyricsOn(this)) "开" else "关") {
             Store.setLyricsOn(this, !Store.lyricsOn(this)); showSettings()
         })
+        listBox.addView(settingRow("插件管理", "${Plugins.list(this).size} 个 ›") {
+            titleView.text = "插件"; showPlugins() })
+        listBox.addView(sectionTitle("外观、歌词与交互"))
         listBox.addView(settingRow("深色模式", if (Store.dark(this)) "开" else "关") {
             Store.setDark(this, !Store.dark(this)); recreate()
         })
+        listBox.addView(sectionTitle("音源、存储与系统"))
         listBox.addView(settingRow("检查更新", "›") { checkUpdate() })
-        listBox.addView(Ui.text(this, "Coda 安卓版 1.1.0 · 仿 iOS Coda 玻璃质感\n音源酷我/网易云双源兜底，榜单失败自动切源", 13f, Ui.SUB).apply {
+        listBox.addView(Ui.text(this, "Coda 安卓版 1.2.0 · 页面/设置/插件对齐 iOS 版\n内置酷我/网易云双源兜底，可导入 iOS .codaplugin 插件", 13f, Ui.SUB).apply {
             maxLines = 3; setPadding(Ui.dp(this@MainActivity, 6), Ui.dp(this@MainActivity, 14), 0, 0) })
     }
 

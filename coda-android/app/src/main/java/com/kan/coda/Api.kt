@@ -7,12 +7,12 @@ import java.net.URL
 import java.net.URLEncoder
 
 data class Song(val id: String, val name: String, val artist: String, val album: String,
-                val cover: String, val source: String) {
+                val cover: String, val source: String, val extra: String = "") {
     fun toJson() = JSONObject().put("id", id).put("name", name).put("artist", artist)
-        .put("album", album).put("cover", cover).put("source", source)
+        .put("album", album).put("cover", cover).put("source", source).put("extra", extra)
     companion object {
         fun fromJson(o: JSONObject) = Song(o.optString("id"), o.optString("name"),
-            o.optString("artist"), o.optString("album"), o.optString("cover"), o.optString("source"))
+            o.optString("artist"), o.optString("album"), o.optString("cover"), o.optString("source"), o.optString("extra"))
     }
 }
 
@@ -98,15 +98,17 @@ object Api {
         return out
     }
 
+    var appContext: android.content.Context? = null
     fun search(keyword: String): List<Song> {
+        val pluginSongs = appContext?.let { try { Plugins.search(it, keyword) } catch (e: Exception) { emptyList() } } ?: emptyList()
         val order = if (preferred == "netease") listOf("netease", "kuwo") else listOf("kuwo", "netease")
         for (src in order) {
             try {
                 val list = if (src == "kuwo") searchKuwo(keyword) else searchNetease(keyword)
-                if (list.isNotEmpty()) return list
+                if (list.isNotEmpty()) return pluginSongs + list
             } catch (e: Exception) { }
         }
-        return emptyList()
+        return pluginSongs
     }
 
     private fun searchKuwo(keyword: String): List<Song> {
@@ -139,7 +141,7 @@ object Api {
         for (src in order) {
             try {
                 val list = if (src == "kuwo") chartKuwo(bangId) else chartNetease(bangId)
-                if (list.isNotEmpty()) return list
+                if (list.isNotEmpty()) return pluginSongs + list
             } catch (e: Exception) { lastErr = e }
         }
         throw lastErr ?: Exception("榜单为空")
@@ -171,6 +173,10 @@ object Api {
     }
 
     fun playUrl(song: Song): String {
+        if (song.source.startsWith("plugin:")) {
+            val ctx = appContext ?: throw Exception("插件未初始化")
+            try { return Plugins.playUrl(ctx, song) } catch (e: Exception) { }
+        }
         try { return playUrlDirect(song) } catch (e: Exception) { }
         // 跨源兜底：去另一源搜同名同歌手
         val kw = song.name + " " + song.artist.substringBefore("/")
