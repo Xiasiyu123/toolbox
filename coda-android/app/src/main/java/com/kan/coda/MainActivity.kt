@@ -317,6 +317,20 @@ class MainActivity : Activity() {
         listBox.addView(group)
 
         val group2 = groupCard()
+        group2.addView(groupedRow("music", "播客", "", inGroup = true) {
+            startActivity(Intent(this, PodcastActivity::class.java)) })
+        group2.addView(separator())
+        group2.addView(groupedRow("disk", "本地音频", "", inGroup = true) { showLocalAudio() })
+        group2.addView(separator())
+        group2.addView(groupedRow("wave", "听歌识曲", "", inGroup = true) {
+            startActivity(Intent(this, RecognizeActivity::class.java)) })
+        group2.addView(separator())
+        group2.addView(groupedRow("car", "驾驶模式", "", inGroup = true) {
+            startActivity(Intent(this, DriverActivity::class.java)) })
+        group2.addView(separator())
+        group2.addView(groupedRow("wave", "自定义源", "${CustomSources.list(this).count { it.enabled }} 个启用", inGroup = true) {
+            startActivity(Intent(this, SettingsActivity::class.java)) })
+        group2.addView(separator())
         group2.addView(groupedRow("puzzle", "插件", "${Plugins.list(this).size} 个", inGroup = true) {
             titleView.text = "插件"; subtitleView.text = ""; showPlugins() })
         group2.addView(separator())
@@ -334,6 +348,47 @@ class MainActivity : Activity() {
         report.addView(groupedRow("person", "最常听的歌手", favArtist, inGroup = true) {
             if (favArtist != "—") doSearch(favArtist) })
         listBox.addView(report)
+    }
+
+    private fun showLocalAudio() {
+        val perm = if (android.os.Build.VERSION.SDK_INT >= 33)
+            android.Manifest.permission.READ_MEDIA_AUDIO
+            else android.Manifest.permission.READ_EXTERNAL_STORAGE
+        if (checkSelfPermission(perm) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(perm), 9)
+            Toast.makeText(this, "允许读取本地音频后再点一次", Toast.LENGTH_SHORT).show()
+            return
+        }
+        titleView.text = "本地音频"; subtitleView.text = ""
+        showLoading()
+        thread {
+            val songs = try { LocalAudio.scan(this) } catch (e: Exception) { emptyList() }
+            main.post { showSongs(songs, "手机里没扫到本地音频") }
+        }
+    }
+
+    /** 歌手页：聚合该歌手歌曲 */
+    private fun showArtist(artist: String) {
+        titleView.text = artist; subtitleView.text = "歌手"
+        showLoading()
+        thread {
+            val songs = try { Api.search(artist).filter {
+                it.artist.contains(artist.substringBefore("/")) } }
+                catch (e: Exception) { emptyList() }
+            main.post { showSongs(songs, "没找到该歌手的歌曲") }
+        }
+    }
+
+    /** 专辑页：聚合该专辑歌曲 */
+    private fun showAlbum(album: String, artist: String) {
+        titleView.text = album; subtitleView.text = "专辑 · $artist"
+        showLoading()
+        thread {
+            val songs = try { Api.search("$album $artist").filter {
+                it.album.contains(album) || album.contains(it.album) && it.album.isNotEmpty() } }
+                catch (e: Exception) { emptyList() }
+            main.post { showSongs(songs, "没找到该专辑的歌曲") }
+        }
     }
 
     private fun showLocalPlaylists() {
@@ -518,7 +573,8 @@ class MainActivity : Activity() {
     fun songMenu(song: Song) {
         val options = arrayOf(
             if (Store.isFavorite(this, song)) "取消收藏" else "收藏",
-            "下载", "加入本地歌单", "搜索歌手「${song.artist}」", "分享")
+            "下载", "加入本地歌单", "歌手页「${song.artist}」",
+            "专辑页「${song.album}」", "分享")
         android.app.AlertDialog.Builder(this).setTitle(song.name)
             .setItems(options) { _, which ->
                 when (which) {
@@ -538,8 +594,10 @@ class MainActivity : Activity() {
                                 Toast.makeText(this, "已加入「${names[i]}」", Toast.LENGTH_SHORT).show()
                             }.show()
                     }
-                    3 -> doSearch(song.artist)
-                    4 -> startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
+                    3 -> showArtist(song.artist)
+                    4 -> if (song.album.isNotEmpty()) showAlbum(song.album, song.artist)
+                         else Toast.makeText(this, "这首歌没有专辑信息", Toast.LENGTH_SHORT).show()
+                    5 -> startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
                         type = "text/plain"
                         putExtra(Intent.EXTRA_TEXT, "${song.name} - ${song.artist}（Coda 分享）")
                     }, "分享歌曲"))

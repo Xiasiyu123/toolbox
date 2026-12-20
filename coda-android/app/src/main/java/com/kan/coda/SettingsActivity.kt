@@ -165,12 +165,19 @@ class SettingsActivity : Activity() {
         box.addView(section("车载、耳机与锁屏"))
         val car = card()
         car.addView(row("🚗", "蓝牙分级、CarPlay 与锁屏",
-            Store.str(this, "carMode", "仅车载蓝牙"), last = true) { showCar() })
+            Store.str(this, "carMode", "仅车载蓝牙")) { showCar() })
+        car.addView(row("🚗", "驾驶模式", "大字大按钮") {
+            startActivity(Intent(this, DriverActivity::class.java)) })
+        car.addView(row("🎤", "桌面歌词",
+            if (Store.bool(this, "desktopLyrics")) "已开启" else "已关闭", last = true) {
+            toggleDesktopLyrics() })
         box.addView(car)
 
         // 音源、存储与系统
         box.addView(section("音源、存储与系统"))
         val sys = card()
+        sys.addView(row("📡", "自定义源管理",
+            "${CustomSources.list(this).count { it.enabled }} 个启用") { showCustomSources() })
         sys.addView(row("📡", "自定义源与原平台优先",
             if (Store.bool(this, "customFirst")) "自定义源优先" else "原平台优先") { showSourcePriority() })
         sys.addView(row("🧩", "插件", "${Plugins.list(this).size}") { showPlugins() })
@@ -292,6 +299,10 @@ class SettingsActivity : Activity() {
     private fun showLyrics(): Unit = subPage("歌词舞台、字体与分享") { b ->
         val c = card()
         c.addView(toggleRow("🎤", "歌词舞台（Folia）", "lyricsStage", true))
+        c.addView(row("🎤", "全屏沉浸自动隐藏", "${Store.int(this, "immersiveHideSec", 4)} 秒") {
+            choose("全屏沉浸自动隐藏", listOf("2", "4", "6", "10"),
+                Store.int(this, "immersiveHideSec", 4).toString()) {
+                Store.setInt(this, "immersiveHideSec", it.toInt()) } })
         c.addView(toggleRow("📝", "显示歌词", "lyricsShow", Store.lyricsOn(this)) {
             Store.setLyricsOn(this, it) })
         c.addView(row("🔤", "歌词字体大小", "${Store.int(this, "lyricSize", 16)}") {
@@ -399,6 +410,98 @@ class SettingsActivity : Activity() {
             setPadding(Ui.dp(this@SettingsActivity, 4), Ui.dp(this@SettingsActivity, 12), 0, 0) })
     }
 
+
+    private fun toggleDesktopLyrics() {
+        if (Store.bool(this, "desktopLyrics")) {
+            Store.setBool(this, "desktopLyrics", false)
+            stopService(Intent(this, DesktopLyricsService::class.java))
+            toast("桌面歌词已关闭"); page()
+        } else if (!android.provider.Settings.canDrawOverlays(this)) {
+            toast("请先允许 Coda 显示在其他应用上层")
+            startActivity(Intent(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                android.net.Uri.parse("package:$packageName")))
+        } else {
+            Store.setBool(this, "desktopLyrics", true)
+            startService(Intent(this, DesktopLyricsService::class.java))
+            toast("桌面歌词已开启，可拖动位置"); page()
+        }
+    }
+
+    /** 自定义源管理（对齐 iOS）：本地导入/在线导入/启停/测速排序/删除/重命名 */
+    private fun showCustomSources(): Unit = subPage("自定义源管理") { b ->
+        val sources = CustomSources.list(this)
+        if (sources.isEmpty())
+            b.addView(Ui.text(this,
+                "还没有自定义源。支持 LX/洛雪自定义源 JS、MusicFree 插件、JSON 接口源、.codaplugin，导入后参与搜索与播放。",
+                14f, Ui.SUB).apply { maxLines = 3
+                setPadding(Ui.dp(this@SettingsActivity, 4), 0, 0, Ui.dp(this@SettingsActivity, 12)) })
+        val c = card()
+        sources.forEach { src ->
+            val typeName = when (src.type) { "lx" -> "LX 音源"; "musicfree" -> "MusicFree"
+                "json" -> "JSON 接口"; else -> src.type }
+            val detail = listOf(typeName, src.platforms,
+                if (src.latencyMs >= 0) "${src.latencyMs}ms" else "",
+                if (src.enabled) "已启用" else "已停用").filter { it.isNotEmpty() }
+                .joinToString(" · ")
+            c.addView(row("📡", src.name, detail) {
+                val options = arrayOf(if (src.enabled) "停用" else "启用", "重命名", "删除")
+                AlertDialog.Builder(this).setTitle(src.name).setItems(options) { _, i ->
+                    when (i) {
+                        0 -> { CustomSources.setEnabled(this, src.id, !src.enabled); showCustomSources() }
+                        1 -> {
+                            val input = EditText(this).apply { setText(src.name) }
+                            AlertDialog.Builder(this).setTitle("重命名").setView(input)
+                                .setPositiveButton("保存") { _, _ ->
+                                    CustomSources.rename(this, src.id, input.text.toString().trim())
+                                    showCustomSources() }
+                                .setNegativeButton("取消", null).show()
+                        }
+                        2 -> { CustomSources.delete(this, src.id); showCustomSources() }
+                    }
+                }.show()
+            })
+        }
+        if (sources.any { it.enabled })
+            c.addView(row("⏱", "检测延迟并按速度优先排序") {
+                toast("测速中…")
+                thread {
+                    CustomSources.measureLatencies(this)
+                    main.post { toast("已按延迟排序"); showCustomSources() }
+                } })
+        c.addView(row("⬇", "本地导入", "JS / JSON / codaplugin") {
+            val i = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                type = "*/*"; addCategory(Intent.CATEGORY_OPENABLE) }
+            startActivityForResult(i, 43) })
+        c.addView(row("🌐", "在线导入", "粘贴音源链接") {
+            val input = EditText(this).apply { hint = "https://…/xxx.js" }
+            AlertDialog.Builder(this).setTitle("在线导入自定义源").setView(input)
+                .setPositiveButton("导入") { _, _ ->
+                    val url = input.text.toString().trim()
+                    if (url.isNotEmpty()) thread {
+                        val msg = try { "已导入 " + CustomSources.importFromUrl(this, url) }
+                            catch (e: Exception) { "导入失败：${e.message}" }
+                        main.post { toast(msg); showCustomSources() }
+                    } }
+                .setNegativeButton("取消", null).show() })
+        c.addView(row("⬆", "粘贴脚本导入", last = true) {
+            val input = EditText(this).apply {
+                hint = "粘贴 LX/MusicFree 脚本或 JSON 配置"; minLines = 4 }
+            AlertDialog.Builder(this).setTitle("粘贴导入自定义源").setView(input)
+                .setPositiveButton("导入") { _, _ ->
+                    val text = input.text.toString().trim()
+                    if (text.isNotEmpty()) thread {
+                        val msg = try { "已导入 " + CustomSources.importText(this, text) }
+                            catch (e: Exception) { "导入失败：${e.message}" }
+                        main.post { toast(msg); showCustomSources() }
+                    } }
+                .setNegativeButton("取消", null).show() })
+        b.addView(c)
+        b.addView(Ui.text(this,
+            "LX 音源为歌曲提供播放链接（酷我/网易云/QQ/酷狗/咪咕/汽水），MusicFree/JSON 源参与搜索。脚本由你自行导入，Coda 不内置。",
+            13f, Ui.SUB).apply { maxLines = 3
+            setPadding(Ui.dp(this@SettingsActivity, 4), Ui.dp(this@SettingsActivity, 12), 0, 0) })
+    }
+
     private fun showPlugins(): Unit = subPage("插件") { b ->
         val plugins = Plugins.list(this)
         if (plugins.isEmpty())
@@ -461,6 +564,18 @@ class SettingsActivity : Activity() {
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == 43 && resultCode == RESULT_OK) {
+            val uri = data?.data ?: return
+            thread {
+                val msg = try {
+                    val bytes = contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                        ?: throw Exception("读不到文件")
+                    "已导入 " + CustomSources.importBytes(this, bytes, uri.lastPathSegment ?: "")
+                } catch (e: Exception) { "导入失败：${e.message}" }
+                main.post { toast(msg); showCustomSources() }
+            }
+            return
+        }
         if (requestCode == 42 && resultCode == RESULT_OK) {
             val uri = data?.data ?: return
             thread {

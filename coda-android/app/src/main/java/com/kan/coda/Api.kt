@@ -143,6 +143,7 @@ object Api {
 
     fun search(keyword: String): List<Song> {
         val pluginSongs = appContext?.let { try { Plugins.search(it, keyword) } catch (e: Exception) { emptyList() } } ?: emptyList()
+        val customSongs = appContext?.let { try { CustomSources.search(it, keyword) } catch (e: Exception) { emptyList() } } ?: emptyList()
         // 已登录平台按登录态参与搜索；首选源排最前，其余平台结果合并
         val loggedIn = listOf("netease", "qq", "qishui", "spotify")
             .filter { cookieOf(it).isNotEmpty() }
@@ -173,7 +174,7 @@ object Api {
             catch (e: Exception) { }
         }
         pool.shutdownNow()
-        return if (customFirst) pluginSongs + merged else merged + pluginSongs
+        return if (customFirst) customSongs + pluginSongs + merged else merged + customSongs + pluginSongs
     }
 
     // ---------- QQ 音乐（登录 Cookie 走 vkey 取播放链接，成熟开源写法） ----------
@@ -543,6 +544,15 @@ object Api {
 
     fun playUrl(song: Song): String {
         val reasons = mutableListOf<String>()
+        // 自定义源（LX/MusicFree/JSON）：customFirst 时先试，否则原平台失败后再试
+        fun tryCustom(): String? {
+            val ctx = appContext ?: return null
+            return try {
+                val u = CustomSources.playUrl(ctx, song, quality)
+                if (probeUrl(u)) u else { reasons.add("自定义源链接不可播"); null }
+            } catch (e: Exception) { reasons.add("自定义源:${e.message}"); null }
+        }
+        if (customFirst || song.source.startsWith("custom:")) tryCustom()?.let { return it }
         if (song.source.startsWith("plugin:")) {
             val ctx = appContext
             if (ctx != null) try {
@@ -553,8 +563,10 @@ object Api {
         if (!song.source.startsWith("cross:"))
         try {
             val u = playUrlDirect(song)
+            if (song.source == "podcast" || song.source == "local") return u
             if (probeUrl(u)) return u else reasons.add("${song.source}链接被拦")
         } catch (e: Exception) { reasons.add(e.message ?: song.source) }
+        if (!customFirst && !song.source.startsWith("custom:")) tryCustom()?.let { return it }
         // 跨源兜底：去其他源搜同名同歌手，逐个校验
         val kw = song.name + " " + song.artist.substringBefore("/")
         for (src in listOf("kuwo", "netease", "qq")) {
@@ -577,6 +589,10 @@ object Api {
     }
 
     private fun playUrlDirect(song: Song): String {
+        if (song.source == "podcast" || song.source == "local") {
+            if (song.extra.isNotEmpty()) return song.extra
+            throw Exception("没有可播放地址")
+        }
         if (song.source == "qq") return playQQ(song)
         if (song.source == "spotify") {
             // Spotify 完整播放需官方 SDK/Premium；有预览链接先播预览，否则跨源兜底
@@ -703,5 +719,43 @@ object Api {
             out.add(ms to text)
         }
         return out.sortedBy { it.first }
+    }
+
+    // ---------- 播客（iTunes 搜索 + RSS 单集） ----------
+    fun searchPodcasts(keyword: String): List<Pair<String, String>> {
+        val text = http("https://itunes.apple.com/search?media=podcast&limit=30&term=${enc(keyword)}",
+            "https://podcasts.apple.com/")
+        val arr = JSONObject(text).optJSONArray("results") ?: JSONArray()
+        val out = mutableListOf<Pair<String, String>>()
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val feed = o.optString("feedUrl")
+            if (feed.isEmpty()) continue
+            out.add((o.optString("collectionName") + " · " + o.optString("artistName")) to
+                (feed + "\n" + o.optString("artworkUrl600")))
+        }
+        return out
+    }
+
+    fun podcastEpisodes(feedUrl: String, cover: String, show: String): List<Song> {
+        val xml = http(feedUrl, "https://podcasts.apple.com/")
+        val out = mutableListOf<Song>()
+        val items = Regex("<item[\\s>]").split(xml).drop(1)
+        for (item in items.take(60)) {
+            fun tag(name: String): String {
+                val m = Regex("<$name[^>]*>(?:<!\\[CDATA\\[)?([\\s\\S]*?)(?:\\]\\]>)?</$name>")
+                    .find(item) ?: return ""
+                return m.groupValues[1].trim()
+                    .replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">")
+                    .replace("&quot;", "\"").replace("&#39;", "'")
+            }
+            val enclosure = Regex("<enclosure[^>]*url=\"([^\"]+)\"").find(item)
+                ?.groupValues?.get(1)?.replace("&amp;", "&") ?: ""
+            if (enclosure.isEmpty()) continue
+            val title = tag("title").ifEmpty { "未命名单集" }
+            out.add(Song(enclosure.hashCode().toString(), title, show, tag("pubDate"),
+                cover, "podcast", enclosure))
+        }
+        return out
     }
 }

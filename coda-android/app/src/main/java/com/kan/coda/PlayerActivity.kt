@@ -40,6 +40,12 @@ class PlayerActivity : Activity() {
     private var shownSongId = ""
     private var seeking = false
     private var sleepAt = 0L
+    // 沉浸式播放（Folia 歌词舞台）：氛围模糊背景/全屏/自动隐藏/上下滑切歌
+    private var immersive = false
+    private lateinit var bgView: ImageView
+    private lateinit var rootCol: LinearLayout
+    private lateinit var chromeBar: View
+    private var hideAt = 0L
 
     private val ticker = object : Runnable {
         override fun run() { updateProgress(); main.postDelayed(this, 500) }
@@ -171,6 +177,7 @@ class PlayerActivity : Activity() {
         })
         bar.addView(action("list", "队列") { showQueue() })
         bar.addView(action("moon", "定时") { showSleepTimer() })
+        bar.addView(action("wave", "沉浸") { toggleImmersive() })
         bar.addView(action("share", "分享") {
             val s = Queue.current ?: return@action
             startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
@@ -179,9 +186,85 @@ class PlayerActivity : Activity() {
             }, "分享歌曲"))
         })
         root.addView(bar)
-        setContentView(root)
+        chromeBar = bar
+        rootCol = root
+        // 沉浸氛围背景：封面放大模糊垫底
+        bgView = ImageView(this).apply {
+            layoutParams = FrameLayout.LayoutParams(-1, -1)
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            visibility = View.GONE
+            if (android.os.Build.VERSION.SDK_INT >= 31) setRenderEffect(
+                android.graphics.RenderEffect.createBlurEffect(60f, 60f,
+                    android.graphics.Shader.TileMode.CLAMP))
+            alpha = 0.85f
+        }
+        val frame = FrameLayout(this)
+        frame.addView(bgView)
+        frame.addView(root)
+        setContentView(frame)
+        // 沉浸手势：上下滑切歌（封面区），点按显隐控制
+        var downY = 0f
+        cover.setOnTouchListener { _, e ->
+            when (e.action) {
+                android.view.MotionEvent.ACTION_DOWN -> { downY = e.y; true }
+                android.view.MotionEvent.ACTION_UP -> {
+                    val dy = e.y - downY
+                    if (immersive && dy < -120) sendCmd(PlaybackService.CMD_NEXT)
+                    else if (immersive && dy > 120) sendCmd(PlaybackService.CMD_PREV)
+                    else if (immersive) showChrome()
+                    true
+                }
+                else -> false
+            }
+        }
         connectController()
         refreshSong()
+    }
+
+    /** 沉浸式播放开关：全屏+氛围背景+白字歌词舞台+控制自动隐藏 */
+    private fun toggleImmersive() {
+        immersive = !immersive
+        bgView.visibility = if (immersive) View.VISIBLE else View.GONE
+        rootCol.background = if (immersive)
+            android.graphics.drawable.ColorDrawable(Color.argb(90, 0, 0, 0))
+            else Ui.gradientBg()
+        val mainColor = if (immersive) Color.WHITE else Ui.TEXT
+        val subColor = if (immersive) Color.argb(210, 255, 255, 255) else Ui.SUB
+        title.setTextColor(mainColor); artist.setTextColor(subColor)
+        elapsedLabel.setTextColor(subColor); remainLabel.setTextColor(subColor)
+        lyricViews.forEach { it.setTextColor(subColor) }
+        currentLine = -1
+        if (immersive) {
+            window.addFlags(android.view.WindowManager.LayoutParams.FLAG_FULLSCREEN)
+            window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            showChrome()
+            Toast.makeText(this, "沉浸播放：上下滑切歌，点封面显隐控制", Toast.LENGTH_SHORT).show()
+        } else {
+            window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_FULLSCREEN)
+            window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            chromeBar.visibility = View.VISIBLE
+        }
+        startCoverMotion()
+    }
+
+    private fun showChrome() {
+        chromeBar.visibility = View.VISIBLE
+        hideAt = System.currentTimeMillis() +
+            Store.int(this, "immersiveHideSec", 4) * 1000L
+    }
+
+    /** 动态封面：播放中缓慢呼吸缩放 */
+    private fun startCoverMotion() {
+        cover.animate().cancel()
+        if (controller?.isPlaying == true) {
+            cover.animate().scaleX(1.05f).scaleY(1.05f).setDuration(6000)
+                .withEndAction {
+                    cover.animate().scaleX(1f).scaleY(1f).setDuration(6000)
+                        .withEndAction { startCoverMotion() }.start()
+                }.start()
+        } else {
+            cover.animate().scaleX(1f).scaleY(1f).setDuration(400).start()
+        }
     }
 
     private fun showQueue() {
@@ -241,6 +324,8 @@ class PlayerActivity : Activity() {
         title.text = s.name
         artist.text = s.artist + if (s.album.isNotEmpty()) " · ${s.album}" else ""
         Ui.loadCover(cover, s.cover)
+        Ui.loadCover(bgView, s.cover)
+        startCoverMotion()
         heart.setColor(if (Store.isFavorite(this, s)) Ui.ACCENT else Ui.SUB)
         lyricBox.removeAllViews(); lyricViews = emptyList(); currentLine = -1
         if (!Store.lyricsOn(this)) {
@@ -277,6 +362,9 @@ class PlayerActivity : Activity() {
     }
 
     private fun updateProgress() {
+        if (immersive && hideAt > 0 && System.currentTimeMillis() >= hideAt) {
+            hideAt = 0; chromeBar.visibility = View.GONE
+        }
         if (sleepAt > 0 && System.currentTimeMillis() >= sleepAt) {
             sleepAt = 0; controller?.pause()
             Toast.makeText(this, "睡眠定时到，已暂停", Toast.LENGTH_SHORT).show()
@@ -293,10 +381,14 @@ class PlayerActivity : Activity() {
             if (idx < 0) idx = 0
             if (idx != currentLine && lyricViews.isNotEmpty()) {
                 val size = Store.int(this, "lyricSize", 17).toFloat()
-                lyricViews.getOrNull(currentLine)?.apply { setTextColor(Ui.SUB); textSize = size }
+                lyricViews.getOrNull(currentLine)?.apply {
+                    setTextColor(if (immersive) Color.argb(170, 255, 255, 255) else Ui.SUB)
+                    textSize = size }
                 currentLine = idx
                 lyricViews.getOrNull(idx)?.let { v ->
-                    v.setTextColor(Ui.TEXT); v.textSize = if (Store.bool(this, "lyricsStage", true)) size + 4f else size
+                    v.setTextColor(if (immersive) Color.WHITE else Ui.TEXT)
+                    v.textSize = if (immersive) size + 9f
+                        else if (Store.bool(this, "lyricsStage", true)) size + 4f else size
                     lyricScroll.post {
                         lyricScroll.smoothScrollTo(0,
                             (v.top - lyricScroll.height / 3).coerceAtLeast(0)) }
