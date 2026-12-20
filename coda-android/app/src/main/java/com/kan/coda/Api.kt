@@ -141,7 +141,7 @@ object Api {
         for (src in order) {
             try {
                 val list = if (src == "kuwo") chartKuwo(bangId) else chartNetease(bangId)
-                if (list.isNotEmpty()) return pluginSongs + list
+                if (list.isNotEmpty()) return list
             } catch (e: Exception) { lastErr = e }
         }
         throw lastErr ?: Exception("榜单为空")
