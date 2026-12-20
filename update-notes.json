@@ -1,1 +1,37 @@
-{"coda":{"date":"2026-12-20","notes":"CarPlay 播放时间修复：进度条两端时间不显示，改为把时间拼在下行最前面（如 1:23/4:05 · 歌名 - 歌手，每秒更新），不再依赖 CarPlay 检测（CarUp 下检测不到导致旧版时间被去掉）。上面大字歌词、下面小字歌名保持不变。","updatedAt":"2026-12-20T13:45:17Z","downloads":{"ios":"https://gh-proxy.com/https://github.com/Xiasiyu123/toolbox/releases/download/latest/Coda-iOS.ipa","mac":"https://gh-proxy.com/https://github.com/Xiasiyu123/toolbox/releases/download/latest/Coda-Mac-1.2.1-toolbox.zip"}},"zhuigeman":{"date":"2026-12-18","notes":"修复检查更新连不上：改多通道（国内镜像优先），弹窗带更新说明，失败可重试。","updatedAt":"2026-12-20T13:45:17Z","downloads":{"ios":"https://gh-proxy.com/https://github.com/Xiasiyu123/toolbox/releases/download/latest/zhuigeman-iOS.ipa","mac":"https://gh-proxy.com/https://github.com/Xiasiyu123/toolbox/releases/download/latest/zhuigeman-Mac.dmg"}},"zhuigeman-tv":{"date":"2026-12-20","notes":"追个漫安卓 TV 版 1.0.4：新增 App 内更新推送（启动自动检查新版、弹窗带说明、下载后调起安装）；正在播放时不息屏（暂停/退出恢复）；每集进度独立保留、重进自动续播；播放页显示片头/片尾设置，菜单键设置、到点自动跳过。","downloads":{"apk":"https://gh-proxy.com/https://github.com/Xiasiyu123/toolbox/releases/download/latest/zhuigeman-tv.apk"},"versionCode":5,"versionName":"1.0.4"},"coda-android":{"date":"2026-12-20","version":"1.4.0","notes":"Coda 安卓版 1.4.0：修复播放 0:00 播不了（播放链接逐个校验、带浏览器请求头防 CDN 拦截、出错明确提示并自动换源重试，不再静默跳歌）；封面修复（防盗链请求头+磁盘缓存+降采样）；音源全移植（酷我/网易云/QQ/汽水/Spotify 搜索播放歌词榜单、QQ 榜单、我的歌单、登录态聚合、跨源歌词兜底）；音效移植（均衡器预设、低音增强、环绕、响度、K歌人声减弱、AutoMix、播放速度，设置即时生效）；性能优化（RecyclerView 滑动复用、多源并行搜索、榜单缓存秒开、图片缓存）。","downloads":{"apk":"https://gh-proxy.com/https://github.com/Xiasiyu123/toolbox/releases/download/latest/Coda-Android.apk"}}}
+{
+  "coda": {
+    "date": "2026-12-20",
+    "notes": "CarPlay 播放时间修复：进度条两端时间不显示，改为把时间拼在下行最前面（如 1:23/4:05 · 歌名 - 歌手，每秒更新），不再依赖 CarPlay 检测（CarUp 下检测不到导致旧版时间被去掉）。上面大字歌词、下面小字歌名保持不变。",
+    "updatedAt": "2026-12-20T13:45:17Z",
+    "downloads": {
+      "ios": "https://gh-proxy.com/https://github.com/Xiasiyu123/toolbox/releases/download/latest/Coda-iOS.ipa",
+      "mac": "https://gh-proxy.com/https://github.com/Xiasiyu123/toolbox/releases/download/latest/Coda-Mac-1.2.1-toolbox.zip"
+    }
+  },
+  "zhuigeman": {
+    "date": "2026-12-18",
+    "notes": "修复检查更新连不上：改多通道（国内镜像优先），弹窗带更新说明，失败可重试。",
+    "updatedAt": "2026-12-20T13:45:17Z",
+    "downloads": {
+      "ios": "https://gh-proxy.com/https://github.com/Xiasiyu123/toolbox/releases/download/latest/zhuigeman-iOS.ipa",
+      "mac": "https://gh-proxy.com/https://github.com/Xiasiyu123/toolbox/releases/download/latest/zhuigeman-Mac.dmg"
+    }
+  },
+  "zhuigeman-tv": {
+    "date": "2026-12-20",
+    "notes": "追个漫安卓 TV 版 1.0.4：新增 App 内更新推送（启动自动检查新版、弹窗带说明、下载后调起安装）；正在播放时不息屏（暂停/退出恢复）；每集进度独立保留、重进自动续播；播放页显示片头/片尾设置，菜单键设置、到点自动跳过。",
+    "downloads": {
+      "apk": "https://gh-proxy.com/https://github.com/Xiasiyu123/toolbox/releases/download/latest/zhuigeman-tv.apk"
+    },
+    "versionCode": 5,
+    "versionName": "1.0.4"
+  },
+  "coda-android": {
+    "date": "2026-12-20",
+    "version": "2.0.0",
+    "notes": "Coda 安卓版 2.0.0 大改版：全面 iOS 风格（液态玻璃悬浮胶囊底栏、迷你播放器、大标题、SF 风格图标、分组列表，去掉安卓味）；按 iOS 全部功能对照移植（见 PORTING.md）：推荐每日卡/探索榜单网格/音乐库、歌单详情、已下载、本地歌单、长按歌曲菜单（收藏下载加入歌单分享）、播放页功能栏（下载队列睡眠定时分享）、听歌报告；设置开关全部接真实逻辑，禁止壳子。",
+    "downloads": {
+      "apk": "https://gh-proxy.com/https://github.com/Xiasiyu123/toolbox/releases/download/latest/Coda-Android.apk"
+    }
+  }
+}

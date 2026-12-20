@@ -38,15 +38,16 @@ class SettingsActivity : Activity() {
             setPadding(Ui.dp(this@SettingsActivity, 20), Ui.dp(this@SettingsActivity, 14),
                 Ui.dp(this@SettingsActivity, 20), Ui.dp(this@SettingsActivity, 6))
         }
-        bar.addView(Ui.text(this, "🧩", 26f, RED).apply {
-            gravity = Gravity.CENTER
-            background = Ui.rounded(Color.WHITE, 24, this@SettingsActivity)
+        bar.addView(IconView(this, "puzzle", RED).apply {
+            background = Ui.liquidGlass(this@SettingsActivity, 24)
+            setPadding(Ui.dp(this@SettingsActivity, 11), Ui.dp(this@SettingsActivity, 11),
+                Ui.dp(this@SettingsActivity, 11), Ui.dp(this@SettingsActivity, 11))
             layoutParams = LinearLayout.LayoutParams(Ui.dp(this@SettingsActivity, 48), Ui.dp(this@SettingsActivity, 48))
             setOnClickListener { showPlugins() }
         })
         bar.addView(View(this).apply { layoutParams = LinearLayout.LayoutParams(0, 1, 1f) })
         bar.addView(Ui.text(this, "完成", 17f, RED, true).apply {
-            background = Ui.rounded(Color.WHITE, 24, this@SettingsActivity)
+            background = Ui.liquidGlass(this@SettingsActivity, 24)
             setPadding(Ui.dp(this@SettingsActivity, 22), Ui.dp(this@SettingsActivity, 10),
                 Ui.dp(this@SettingsActivity, 22), Ui.dp(this@SettingsActivity, 10))
             setOnClickListener { finish() }
@@ -82,9 +83,16 @@ class SettingsActivity : Activity() {
             setPadding(0, Ui.dp(this@SettingsActivity, 14), 0, Ui.dp(this@SettingsActivity, 14))
             setOnClickListener { onClick() }
         }
-        r.addView(Ui.text(this, icon, 20f, RED).apply {
-            gravity = Gravity.CENTER
-            layoutParams = LinearLayout.LayoutParams(Ui.dp(this@SettingsActivity, 36), -2) })
+        val iconName = when (icon) {
+            "👤" -> "person"; "⬆" -> "share"; "⬇" -> "download"; "🖌", "🎨" -> "paint"
+            "🎤", "🔤" -> "music"; "〰" -> "wave"; "🎚", "🎧" -> "slider"; "🎵" -> "music"
+            "🚗" -> "car"; "📡" -> "wave"; "🧩" -> "puzzle"; "💾" -> "disk"; "☁" -> "cloud"
+            "🍃" -> "leaf"; "🔄" -> "repeat"; "⏱" -> "clock"; "⏩" -> "next"; "♥" -> "heart"
+            "🕘" -> "clock"; "🎲" -> "shuffle"; "✕" -> "plus"; "🌐" -> "compass"; "🗑" -> "disk"
+            "‹" -> "chevron"; else -> "gear" }
+        r.addView(IconView(this, iconName, RED).apply {
+            layoutParams = LinearLayout.LayoutParams(Ui.dp(this@SettingsActivity, 28), Ui.dp(this@SettingsActivity, 28))
+                .apply { leftMargin = Ui.dp(this@SettingsActivity, 4) } })
         r.addView(Ui.text(this, label, 17f, if (red) RED else Ui.TEXT).apply {
             maxLines = 2
             layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
@@ -275,7 +283,7 @@ class SettingsActivity : Activity() {
             Store.setDark(this, it); recreate() })
         c.addView(row("🎨", "主题强调色", Store.str(this, "accent", "玫红")) {
             choose("主题强调色", listOf("玫红", "橙红", "紫色", "蓝色"), Store.str(this, "accent", "玫红")) {
-                Store.setStr(this, "accent", it) } })
+                Store.setStr(this, "accent", it); Ui.init(this) } })
         c.addView(toggleRow("▬", "显示底部播放条", "bottomBar", true))
         c.addView(toggleRow("🏠", "启动时检查更新", "autoUpdate", true, last = true))
         b.addView(c)
@@ -290,7 +298,13 @@ class SettingsActivity : Activity() {
             choose("歌词字体大小", listOf("14", "16", "18", "20", "22"),
                 Store.int(this, "lyricSize", 16).toString()) {
                 Store.setInt(this, "lyricSize", it.toInt()) } })
-        c.addView(toggleRow("↗", "歌词分享", "lyricShare", true, last = true))
+        c.addView(row("⬆", "分享当前歌曲", Queue.current?.name ?: "暂无播放", last = true) {
+            val s = Queue.current
+            if (s == null) toast("暂无播放")
+            else startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(Intent.EXTRA_TEXT, "${s.name} - ${s.artist}（Coda 分享）")
+            }, "分享歌曲")) })
         b.addView(c)
         b.addView(Ui.text(this, "逐字歌词/翻译歌词取决于音源返回，安卓版按行高亮滚动。",
             13f, Ui.SUB).apply { maxLines = 2
@@ -315,7 +329,7 @@ class SettingsActivity : Activity() {
         c.addView(toggleRow("🎚", "均衡器音效", "eq", true))
         c.addView(row("🎧", "音效预设", Store.str(this, "eqPreset", "流行")) {
             choose("音效预设", listOf("流行", "摇滚", "古典", "低音增强", "人声", "平直"),
-                Store.str(this, "eqPreset", "流行")) { Store.setStr(this, "eqPreset", it) } })
+                Store.str(this, "eqPreset", "流行")) { Store.setStr(this, "eqPreset", it); Queue.eqDirty = true } })
         c.addView(toggleRow("🎤", "K 歌模式（人声减弱）", "karaoke", false) { Queue.eqDirty = true })
         c.addView(toggleRow("🔊", "低音增强", "bass", false) { Queue.eqDirty = true })
         c.addView(toggleRow("🌀", "环绕音效", "virtualizer", false) { Queue.eqDirty = true })
@@ -353,7 +367,7 @@ class SettingsActivity : Activity() {
             choose("车载模式", listOf("仅车载蓝牙", "全部蓝牙", "关闭"),
                 Store.str(this, "carMode", "仅车载蓝牙")) { Store.setStr(this, "carMode", it) } })
         c.addView(toggleRow("▶", "连接车载蓝牙自动播放", "carAutoPlay", false))
-        c.addView(toggleRow("🔒", "锁屏控制", "lockControl", true))
+        c.addView(row("🔒", "锁屏控制", "系统媒体通知") { toast("锁屏/通知栏控制由系统媒体通知提供，播放时自动显示") })
         c.addView(toggleRow("🎧", "耳机拔出自动暂停", "noisyPause", true, last = true))
         b.addView(c)
         b.addView(Ui.text(this, "安卓无 CarPlay，车载走蓝牙/通知栏媒体控制；锁屏控制由系统媒体通知提供。",

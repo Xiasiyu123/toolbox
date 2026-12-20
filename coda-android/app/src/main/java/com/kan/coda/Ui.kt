@@ -25,35 +25,34 @@ object Ui {
     var dark = false
     val TEXT get() = if (dark) Color.WHITE else Color.parseColor("#1C1C1E")
     val SUB get() = if (dark) Color.argb(200, 235, 235, 245) else Color.parseColor("#6E6E73")
-    val ACCENT = Color.parseColor("#E8446B")
+    var ACCENT = Color.parseColor("#FA2D48")
     // 兼容旧引用
-    val BG get() = if (dark) Color.parseColor("#14141F") else Color.parseColor("#F2F2F7")
+    val BG get() = if (dark) Color.BLACK else Color.parseColor("#F2F2F7")
+    val SEP get() = if (dark) Color.argb(90,84,84,88) else Color.argb(70,60,60,67)
+    val FILL get() = if (dark) Color.argb(60,120,120,128) else Color.argb(36,120,120,128)
     val CARD get() = glassColor()
 
-    fun init(c: Context) { dark = Store.dark(c) }
+    fun init(c: Context) { dark = Store.dark(c)
+        ACCENT = Color.parseColor(when (Store.str(c, "accent", "玫红")) {
+            "橙红" -> "#FF5A2D"; "紫色" -> "#8E2DE2"; "蓝色" -> "#0A84FF"; else -> "#FA2D48" }) }
 
     private fun glassColor() =
-        if (dark) Color.argb(70, 255, 255, 255) else Color.argb(150, 255, 255, 255)
+        if (dark) Color.argb(235, 28, 28, 30) else Color.WHITE
+    /** 液态玻璃胶囊：高透明+高光描边（悬浮底栏/迷你播放器） */
+    fun liquidGlass(c: Context, radiusDp: Int = 28): GradientDrawable = GradientDrawable().apply {
+        cornerRadius = dp(c, radiusDp).toFloat()
+        setColor(if (dark) Color.argb(165, 44, 44, 46) else Color.argb(190, 255, 255, 255))
+        setStroke(dp(c, 1).coerceAtLeast(1),
+            if (dark) Color.argb(70, 255, 255, 255) else Color.argb(160, 255, 255, 255))
+    }
 
     fun dp(c: Context, v: Int) = (v * c.resources.displayMetrics.density).toInt()
 
     /** 彩色渐变背景（玻璃需要有色彩透出） */
     fun gradientBg(): GradientDrawable = GradientDrawable(
-        GradientDrawable.Orientation.TL_BR,
-        if (dark) intArrayOf(
-            Color.parseColor("#1B1035"), Color.parseColor("#3B1454"),
-            Color.parseColor("#0E2A4A"), Color.parseColor("#101018"))
-        else intArrayOf(
-            Color.parseColor("#FFE3EC"), Color.parseColor("#E3ECFF"),
-            Color.parseColor("#DFF7EE"), Color.parseColor("#FFF3E0")))
-
-    /** 毛玻璃卡片：半透明填充 + 顶部高光描边 */
-    fun glass(c: Context, radiusDp: Int = 18): GradientDrawable = GradientDrawable().apply {
-        cornerRadius = dp(c, radiusDp).toFloat()
-        setColor(glassColor())
-        setStroke(dp(c, 1).coerceAtLeast(1),
-            if (dark) Color.argb(90, 255, 255, 255) else Color.argb(200, 255, 255, 255))
-    }
+        GradientDrawable.Orientation.TOP_BOTTOM,
+        if (dark) intArrayOf(Color.parseColor("#1C1C1E"), Color.BLACK)
+        else intArrayOf(Color.parseColor("#FFFFFF"), Color.parseColor("#F2F2F7")))
 
     /** API31+ 给玻璃容器加模糊（低版本保持半透明） */
     fun blur(v: View) {

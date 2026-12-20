@@ -148,8 +148,11 @@ object Api {
             .filter { cookieOf(it).isNotEmpty() }
         val base = mutableListOf<String>()
         base.add(if (preferred == "netease") "netease" else "kuwo")
-        loggedIn.forEach { if (it !in base) base.add(it) }
-        listOf("kuwo", "netease").forEach { if (it !in base) base.add(it) }
+        val aggregate = appContext?.let { Store.bool(it, "aggregate", true) } ?: true
+        if (aggregate) {
+            loggedIn.forEach { if (it !in base) base.add(it) }
+            listOf("kuwo", "netease").forEach { if (it !in base) base.add(it) }
+        }
         // 多源并行搜索，页面加载更快
         val pool = java.util.concurrent.Executors.newFixedThreadPool(base.size.coerceAtLeast(1))
         val futures = base.map { src -> pool.submit<List<Song>> {

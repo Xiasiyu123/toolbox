@@ -14,22 +14,27 @@ import android.widget.*
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
-import com.google.common.util.concurrent.MoreExecutors
-import kotlin.concurrent.thread
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
+import com.google.common.util.concurrent.MoreExecutors
+import kotlin.concurrent.thread
 
+/**
+ * iOS 风格主界面：大标题、分组背景、悬浮液态玻璃胶囊底栏 + 迷你播放器，
+ * 无安卓顶栏/水波纹。推荐 / 探索 / 音乐库三标签与 iOS 版一致。
+ */
 class MainActivity : Activity() {
     private lateinit var listBox: LinearLayout
     private lateinit var recycler: RecyclerView
     private lateinit var scrollView: ScrollView
-    private var currentSongs: List<Song> = emptyList()
     private lateinit var titleView: TextView
+    private lateinit var subtitleView: TextView
     private lateinit var bottomBar: LinearLayout
     private lateinit var bottomCover: ImageView
     private lateinit var bottomTitle: TextView
     private lateinit var bottomArtist: TextView
-    private lateinit var playBtn: TextView
+    private lateinit var playIcon: IconView
+    private lateinit var tabBar: LinearLayout
     private var controller: MediaController? = null
     private val main = Handler(Looper.getMainLooper())
     private var tab = "home"
@@ -45,67 +50,74 @@ class MainActivity : Activity() {
         if (android.os.Build.VERSION.SDK_INT >= 33)
             requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 1)
 
-        val root = Ui.col(this).apply { background = Ui.gradientBg() }
-        // 顶部标题 + 搜索
-        val head = Ui.col(this).apply { setPadding(Ui.dp(this@MainActivity, 20), Ui.dp(this@MainActivity, 16),
-            Ui.dp(this@MainActivity, 20), Ui.dp(this@MainActivity, 8)) }
-        head.addView(Ui.text(this, "Coda", 30f, Ui.TEXT, true))
+        val root = FrameLayout(this).apply { background = Ui.gradientBg() }
+        val content = Ui.col(this).apply { layoutParams = FrameLayout.LayoutParams(-1, -1) }
+
+        // 大标题（iOS Large Title）
+        val head = Ui.col(this).apply {
+            setPadding(Ui.dp(this@MainActivity, 20), Ui.dp(this@MainActivity, 52),
+                Ui.dp(this@MainActivity, 20), Ui.dp(this@MainActivity, 4)) }
+        titleView = Ui.text(this, "推荐", 34f, Ui.TEXT, true)
+        subtitleView = Ui.text(this, "", 14f, Ui.SUB)
+        head.addView(titleView); head.addView(subtitleView)
+        // iOS 搜索框：灰色填充圆角 + 放大镜
         val searchRow = Ui.row(this).apply {
-            background = Ui.glass(this@MainActivity, 16)
-            setPadding(Ui.dp(this@MainActivity, 14), Ui.dp(this@MainActivity, 4),
-                Ui.dp(this@MainActivity, 8), Ui.dp(this@MainActivity, 4))
-            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = Ui.dp(this@MainActivity, 12) }
+            background = Ui.rounded(Ui.FILL, 12, this@MainActivity)
+            setPadding(Ui.dp(this@MainActivity, 10), Ui.dp(this@MainActivity, 2),
+                Ui.dp(this@MainActivity, 10), Ui.dp(this@MainActivity, 2))
+            layoutParams = LinearLayout.LayoutParams(-1, -2)
+                .apply { topMargin = Ui.dp(this@MainActivity, 12) }
         }
+        searchRow.addView(IconView(this, "search", Ui.SUB).apply {
+            layoutParams = LinearLayout.LayoutParams(Ui.dp(this@MainActivity, 20), Ui.dp(this@MainActivity, 20)) })
         val input = EditText(this).apply {
-            hint = "搜索歌曲、歌手"; textSize = 15f; setTextColor(Ui.TEXT)
+            hint = "歌曲、歌手、歌单"; textSize = 16f; setTextColor(Ui.TEXT)
             setHintTextColor(Ui.SUB); background = null; maxLines = 1
             layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+                .apply { leftMargin = Ui.dp(this@MainActivity, 6) }
             imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH
         }
-        val searchBtn = Ui.text(this, "搜索", 15f, Ui.ACCENT, true).apply {
-            setPadding(Ui.dp(this@MainActivity, 10), Ui.dp(this@MainActivity, 8),
-                Ui.dp(this@MainActivity, 10), Ui.dp(this@MainActivity, 8))
-        }
-        searchRow.addView(input); searchRow.addView(searchBtn)
+        searchRow.addView(input)
         head.addView(searchRow)
-        root.addView(head)
+        content.addView(head)
 
-        titleView = Ui.text(this, "飙升榜", 19f, Ui.TEXT, true).apply {
-            setPadding(Ui.dp(this@MainActivity, 20), Ui.dp(this@MainActivity, 10), 0, Ui.dp(this@MainActivity, 6))
-        }
-        root.addView(titleView)
-
-        // 歌曲列表用 RecyclerView 复用行，上下滑动流畅；音乐库/插件用 ScrollView
         val container = FrameLayout(this).apply { layoutParams = LinearLayout.LayoutParams(-1, 0, 1f) }
-        scrollView = ScrollView(this).apply { layoutParams = FrameLayout.LayoutParams(-1, -1) }
-        listBox = Ui.col(this).apply { setPadding(Ui.dp(this@MainActivity, 16), 0, Ui.dp(this@MainActivity, 16), Ui.dp(this@MainActivity, 16)) }
+        scrollView = ScrollView(this).apply {
+            layoutParams = FrameLayout.LayoutParams(-1, -1); isVerticalScrollBarEnabled = false }
+        listBox = Ui.col(this).apply {
+            setPadding(Ui.dp(this@MainActivity, 16), Ui.dp(this@MainActivity, 8),
+                Ui.dp(this@MainActivity, 16), Ui.dp(this@MainActivity, 170)) }
         scrollView.addView(listBox)
         recycler = RecyclerView(this).apply {
             layoutManager = LinearLayoutManager(this@MainActivity)
-            setHasFixedSize(true)
-            setItemViewCacheSize(12)
+            setHasFixedSize(true); setItemViewCacheSize(14)
             layoutParams = FrameLayout.LayoutParams(-1, -1)
-            setPadding(Ui.dp(this@MainActivity, 16), 0, Ui.dp(this@MainActivity, 16), Ui.dp(this@MainActivity, 16))
-            clipToPadding = false
-            visibility = View.GONE
+            setPadding(Ui.dp(this@MainActivity, 16), Ui.dp(this@MainActivity, 8),
+                Ui.dp(this@MainActivity, 16), Ui.dp(this@MainActivity, 170))
+            clipToPadding = false; visibility = View.GONE
         }
         container.addView(scrollView); container.addView(recycler)
-        root.addView(container)
+        content.addView(container)
+        root.addView(content)
 
-        // 底部播放条（仿 Coda）
+        // 悬浮层：迷你播放器 + 液态玻璃胶囊底栏
+        val floating = Ui.col(this).apply {
+            layoutParams = FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM)
+            setPadding(Ui.dp(this@MainActivity, 16), 0, Ui.dp(this@MainActivity, 16), Ui.dp(this@MainActivity, 22))
+        }
         bottomBar = Ui.row(this).apply {
-            background = Ui.glass(this@MainActivity, 20)
-            setPadding(Ui.dp(this@MainActivity, 12), Ui.dp(this@MainActivity, 10),
-                Ui.dp(this@MainActivity, 12), Ui.dp(this@MainActivity, 10))
-            layoutParams = LinearLayout.LayoutParams(-1, -2).apply {
-                setMargins(Ui.dp(this@MainActivity, 14), Ui.dp(this@MainActivity, 6),
-                    Ui.dp(this@MainActivity, 14), Ui.dp(this@MainActivity, 8)) }
+            background = Ui.liquidGlass(this@MainActivity, 24)
+            elevation = Ui.dp(this@MainActivity, 10).toFloat()
+            setPadding(Ui.dp(this@MainActivity, 10), Ui.dp(this@MainActivity, 8),
+                Ui.dp(this@MainActivity, 14), Ui.dp(this@MainActivity, 8))
+            layoutParams = LinearLayout.LayoutParams(-1, -2)
+                .apply { bottomMargin = Ui.dp(this@MainActivity, 10) }
             visibility = View.GONE
         }
         bottomCover = ImageView(this).apply {
-            layoutParams = LinearLayout.LayoutParams(Ui.dp(this@MainActivity, 48), Ui.dp(this@MainActivity, 48))
+            layoutParams = LinearLayout.LayoutParams(Ui.dp(this@MainActivity, 46), Ui.dp(this@MainActivity, 46))
             scaleType = ImageView.ScaleType.CENTER_CROP
-            background = Ui.rounded(Color.parseColor("#E5E5EA"), 10, this@MainActivity)
+            background = Ui.rounded(Color.parseColor("#E5E5EA"), 8, this@MainActivity)
             clipToOutline = true
         }
         val bt = Ui.col(this).apply { layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
@@ -113,96 +125,272 @@ class MainActivity : Activity() {
         bottomTitle = Ui.text(this, "", 15f, Ui.TEXT, true)
         bottomArtist = Ui.text(this, "", 13f, Ui.SUB)
         bt.addView(bottomTitle); bt.addView(bottomArtist)
-        playBtn = Ui.text(this, "▶", 24f, Ui.ACCENT, true).apply {
-            setPadding(Ui.dp(this@MainActivity, 14), Ui.dp(this@MainActivity, 6),
-                Ui.dp(this@MainActivity, 14), Ui.dp(this@MainActivity, 6))
+        playIcon = IconView(this, "play", Ui.TEXT).apply {
+            layoutParams = LinearLayout.LayoutParams(Ui.dp(this@MainActivity, 34), Ui.dp(this@MainActivity, 34))
+            setPadding(Ui.dp(this@MainActivity, 5), Ui.dp(this@MainActivity, 5),
+                Ui.dp(this@MainActivity, 5), Ui.dp(this@MainActivity, 5))
         }
-        bottomBar.addView(bottomCover); bottomBar.addView(bt); bottomBar.addView(playBtn)
-        root.addView(bottomBar)
+        val nextIcon = IconView(this, "next", Ui.TEXT).apply {
+            layoutParams = LinearLayout.LayoutParams(Ui.dp(this@MainActivity, 34), Ui.dp(this@MainActivity, 34))
+            setPadding(Ui.dp(this@MainActivity, 5), Ui.dp(this@MainActivity, 5),
+                Ui.dp(this@MainActivity, 5), Ui.dp(this@MainActivity, 5))
+            setOnClickListener { playViaService(Queue.index + 1) }
+        }
+        bottomBar.addView(bottomCover); bottomBar.addView(bt)
+        bottomBar.addView(playIcon); bottomBar.addView(nextIcon)
+        floating.addView(bottomBar)
 
-        // 底部页签
-        val tabs = Ui.row(this).apply { background = Ui.glass(this@MainActivity, 0)
-            setPadding(0, Ui.dp(this@MainActivity, 6), 0, Ui.dp(this@MainActivity, 10)) }
-        listOf("home" to "推荐", "explore" to "探索", "library" to "音乐库").forEach { (key, label) ->
-            val tv = Ui.text(this, label, 15f, Ui.SUB, true).apply {
+        tabBar = Ui.row(this).apply {
+            background = Ui.liquidGlass(this@MainActivity, 32)
+            elevation = Ui.dp(this@MainActivity, 12).toFloat()
+            setPadding(Ui.dp(this@MainActivity, 10), Ui.dp(this@MainActivity, 8),
+                Ui.dp(this@MainActivity, 10), Ui.dp(this@MainActivity, 8))
+        }
+        listOf("home" to ("house" to "推荐"), "explore" to ("compass" to "探索"),
+               "library" to ("music" to "音乐库")).forEach { (key, pair) ->
+            val cell = Ui.col(this).apply {
                 gravity = Gravity.CENTER
                 layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
                 tag = key
-                setOnClickListener { switchTab(key, tabs) }
+                setPadding(0, Ui.dp(this@MainActivity, 4), 0, Ui.dp(this@MainActivity, 4))
+                setOnClickListener { switchTab(key) }
             }
-            tabs.addView(tv)
+            cell.addView(IconView(this, pair.first, Ui.SUB).apply {
+                layoutParams = LinearLayout.LayoutParams(Ui.dp(this@MainActivity, 26), Ui.dp(this@MainActivity, 26))
+                tag = "icon" })
+            cell.addView(Ui.text(this, pair.second, 11f, Ui.SUB, true).apply {
+                gravity = Gravity.CENTER; tag = "label" })
+            tabBar.addView(cell)
         }
-        root.addView(tabs)
+        floating.addView(tabBar)
+        root.addView(floating)
         setContentView(root)
 
-        searchBtn.setOnClickListener {
-            val kw = input.text.toString().trim()
-            if (kw.isNotEmpty()) doSearch(kw)
-        }
         input.setOnEditorActionListener { _, _, _ ->
             val kw = input.text.toString().trim()
             if (kw.isNotEmpty()) doSearch(kw); true
         }
-        playBtn.setOnClickListener {
+        playIcon.setOnClickListener {
             controller?.let { if (it.isPlaying) it.pause() else it.play() }
         }
         bottomBar.setOnClickListener {
             if (Queue.current != null) startActivity(Intent(this, PlayerActivity::class.java))
         }
-        switchTab("home", tabs)
+        switchTab("home")
         connectController()
         if (Store.bool(this, "autoUpdate", true)) Updater.check(this, silent = true)
     }
 
-    private fun switchTab(key: String, tabs: LinearLayout) {
+    private fun switchTab(key: String) {
         tab = key
-        for (i in 0 until tabs.childCount) {
-            val tv = tabs.getChildAt(i) as TextView
-            tv.setTextColor(if (tv.tag == key) Ui.ACCENT else Ui.SUB)
+        for (i in 0 until tabBar.childCount) {
+            val cell = tabBar.getChildAt(i) as LinearLayout
+            val active = cell.tag == key
+            cell.background = if (active) Ui.rounded(
+                Color.argb(if (Ui.dark) 70 else 36, 250, 45, 72), 24, this) else null
+            (cell.findViewWithTag<View>("icon") as IconView)
+                .setColor(if (active) Ui.ACCENT else Ui.SUB)
+            (cell.findViewWithTag<View>("label") as TextView)
+                .setTextColor(if (active) Ui.ACCENT else Ui.SUB)
         }
         when (key) {
-            "home" -> loadChart(charts[0])
-            "explore" -> loadChart(charts[1])
-            "library" -> { titleView.text = "音乐库"; showLibrary() }
+            "home" -> { titleView.text = "推荐"; showHome() }
+            "explore" -> { titleView.text = "探索"; showExplore() }
+            "library" -> { titleView.text = "音乐库"; subtitleView.text = ""; showLibrary() }
         }
     }
 
+    // ---------- 推荐：每日推荐 + 榜单 + 我的歌单架 ----------
+    private fun showHome() {
+        val day = java.util.Calendar.getInstance().get(java.util.Calendar.DAY_OF_YEAR)
+        val chart = charts[day % charts.size]
+        subtitleView.text = "每日推荐 · ${chart.first}"
+        val cached = Store.cachedSongs(this, "chart" + chart.second)
+        if (cached.isNotEmpty()) showSongs(cached, "", header = homeHeader(chart)) else showLoading()
+        thread {
+            try {
+                val songs = Api.chart(chart.second)
+                Store.cacheSongs(this, "chart" + chart.second, songs)
+                val playlists = try { Api.myPlaylists() } catch (e: Exception) { emptyList() }
+                main.post { if (tab == "home") showSongs(songs, "加载失败，检查网络后重试",
+                    header = homeHeader(chart, playlists)) }
+            } catch (e: Exception) {
+                main.post { if (tab == "home" && cached.isEmpty())
+                    showSongs(emptyList(), "加载失败：${e.message}", header = homeHeader(chart)) }
+            }
+        }
+    }
 
-    // ---------- 音乐库（仿 iOS：收藏/历史/插件/设置入口） ----------
+    private fun homeHeader(chart: Pair<String, Int>,
+                           playlists: List<Pair<String, String>> = emptyList()): View {
+        val box = Ui.col(this).apply { layoutParams = RecyclerView.LayoutParams(-1, -2) }
+        // 每日推荐大卡（iOS FeaturedCard 风格）
+        val card = Ui.row(this).apply {
+            background = android.graphics.drawable.GradientDrawable(
+                android.graphics.drawable.GradientDrawable.Orientation.TL_BR,
+                intArrayOf(Color.parseColor("#FA2D48"), Color.parseColor("#FC5C7D"),
+                    Color.parseColor("#8E2DE2")))
+            (background as android.graphics.drawable.GradientDrawable).cornerRadius =
+                Ui.dp(this@MainActivity, 20).toFloat()
+            setPadding(Ui.dp(this@MainActivity, 20), Ui.dp(this@MainActivity, 20),
+                Ui.dp(this@MainActivity, 20), Ui.dp(this@MainActivity, 20))
+            layoutParams = LinearLayout.LayoutParams(-1, -2)
+                .apply { bottomMargin = Ui.dp(this@MainActivity, 14) }
+            setOnClickListener { loadChart(chart) }
+        }
+        val ct = Ui.col(this).apply { layoutParams = LinearLayout.LayoutParams(0, -2, 1f) }
+        ct.addView(Ui.text(this, "每日推荐", 22f, Color.WHITE, true))
+        ct.addView(Ui.text(this, "${chart.first} · 为你精选", 14f, Color.argb(220, 255, 255, 255)))
+        card.addView(ct)
+        card.addView(IconView(this, "play", Color.WHITE).apply {
+            layoutParams = LinearLayout.LayoutParams(Ui.dp(this@MainActivity, 40), Ui.dp(this@MainActivity, 40)) })
+        box.addView(card)
+        if (playlists.isNotEmpty()) {
+            box.addView(sectionTitle("我的歌单"))
+            playlists.take(6).forEach { (key, name) ->
+                box.addView(groupedRow("music", name, "") { openPlaylist(key, name) })
+            }
+        }
+        box.addView(sectionTitle(chart.first))
+        return box
+    }
+
+    // ---------- 探索：榜单网格 + 热门/历史搜索 ----------
+    private fun showExplore() {
+        subtitleView.text = "榜单与发现"
+        recycler.visibility = View.GONE; scrollView.visibility = View.VISIBLE
+        listBox.removeAllViews()
+        val grid = Ui.col(this)
+        charts.chunked(2).forEach { pair ->
+            val row = Ui.row(this)
+            pair.forEach { chart ->
+                val card = Ui.col(this).apply {
+                    background = Ui.glass(this@MainActivity, 18)
+                    setPadding(Ui.dp(this@MainActivity, 16), Ui.dp(this@MainActivity, 18),
+                        Ui.dp(this@MainActivity, 16), Ui.dp(this@MainActivity, 18))
+                    layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply {
+                        rightMargin = Ui.dp(this@MainActivity, 6)
+                        bottomMargin = Ui.dp(this@MainActivity, 12) }
+                    setOnClickListener { loadChart(chart) }
+                }
+                card.addView(IconView(this, "wave", Ui.ACCENT).apply {
+                    layoutParams = LinearLayout.LayoutParams(Ui.dp(this@MainActivity, 28), Ui.dp(this@MainActivity, 28)) })
+                card.addView(Ui.text(this, chart.first, 17f, Ui.TEXT, true).apply {
+                    setPadding(0, Ui.dp(this@MainActivity, 8), 0, 0) })
+                row.addView(card)
+            }
+            grid.addView(row)
+        }
+        listBox.addView(grid)
+        val history = Library.searchHistory(this)
+        if (history.isNotEmpty()) {
+            listBox.addView(sectionTitle("最近搜索"))
+            history.forEach { kw -> listBox.addView(groupedRow("clock", kw, "") { doSearch(kw) }) }
+            listBox.addView(groupedRow("list", "清除搜索历史", "") {
+                Library.clearSearchHistory(this); showExplore() })
+        }
+        listBox.addView(sectionTitle("热门搜索"))
+        listOf("周杰伦", "林俊杰", "邓紫棋", "陈奕迅", "薛之谦", "毛不易").forEach { kw ->
+            listBox.addView(groupedRow("search", kw, "") { doSearch(kw) })
+        }
+    }
+
+    // ---------- 音乐库（iOS 分组列表） ----------
     private fun showLibrary() {
         recycler.visibility = View.GONE; scrollView.visibility = View.VISIBLE
         listBox.removeAllViews()
-        listBox.addView(settingRow("♥ 喜欢的歌曲", "${Store.favorites(this).size} 首") {
-            titleView.text = "喜欢的歌曲"; showSongs(Store.favorites(this), "还没有收藏，点歌曲右侧 ♥ 收藏") })
-        listBox.addView(settingRow("最近播放", "${Store.history(this).size} 首") {
-            titleView.text = "最近播放"; showSongs(Store.history(this), "还没有播放记录") })
-        listBox.addView(settingRow("插件", "${Plugins.list(this).size} 个 ›") {
-            titleView.text = "插件"; showPlugins() })
-        listBox.addView(settingRow("设置", "›") {
+        val group = groupCard()
+        group.addView(groupedRow("heart", "喜欢的歌曲", "${Store.favorites(this).size} 首", inGroup = true) {
+            titleView.text = "喜欢的歌曲"; subtitleView.text = ""
+            showSongs(Store.favorites(this), "还没有收藏，点歌曲右侧爱心收藏") })
+        group.addView(separator())
+        group.addView(groupedRow("clock", "最近播放", "${Store.history(this).size} 首", inGroup = true) {
+            titleView.text = "最近播放"; subtitleView.text = ""
+            showSongs(Store.history(this), "还没有播放记录") })
+        group.addView(separator())
+        group.addView(groupedRow("download", "已下载", "${Library.downloads(this).size} 首", inGroup = true) {
+            startActivity(Intent(this, PlaylistActivity::class.java)
+                .putExtra("mode", "downloads").putExtra("title", "已下载")) })
+        group.addView(separator())
+        group.addView(groupedRow("list", "本地歌单", "${Library.localPlaylists(this).size} 个", inGroup = true) {
+            showLocalPlaylists() })
+        listBox.addView(group)
+
+        val group2 = groupCard()
+        group2.addView(groupedRow("puzzle", "插件", "${Plugins.list(this).size} 个", inGroup = true) {
+            titleView.text = "插件"; subtitleView.text = ""; showPlugins() })
+        group2.addView(separator())
+        group2.addView(groupedRow("gear", "设置", "", inGroup = true) {
             startActivity(Intent(this, SettingsActivity::class.java)) })
+        listBox.addView(group2)
+
+        // 听歌统计（简版报告，真实数据）
+        val favArtist = Store.history(this).groupingBy { it.artist }.eachCount()
+            .maxByOrNull { it.value }?.key ?: "—"
+        listBox.addView(sectionTitle("听歌报告"))
+        val report = groupCard()
+        report.addView(groupedRow("wave", "累计播放", "${Library.totalPlays(this)} 次", inGroup = true) { })
+        report.addView(separator())
+        report.addView(groupedRow("person", "最常听的歌手", favArtist, inGroup = true) {
+            if (favArtist != "—") doSearch(favArtist) })
+        listBox.addView(report)
     }
 
-    // ---------- 插件页（兼容 iOS .codaplugin） ----------
+    private fun showLocalPlaylists() {
+        titleView.text = "本地歌单"; subtitleView.text = ""
+        recycler.visibility = View.GONE; scrollView.visibility = View.VISIBLE
+        listBox.removeAllViews()
+        val playlists = Library.localPlaylists(this)
+        if (playlists.isEmpty())
+            listBox.addView(Ui.text(this, "还没有本地歌单，长按歌曲可加入歌单", 14f, Ui.SUB)
+                .apply { setPadding(Ui.dp(this@MainActivity, 6), Ui.dp(this@MainActivity, 12), 0, 0) })
+        playlists.forEach { (name, songs) ->
+            listBox.addView(groupedRow("music", name, "${songs.size} 首") {
+                startActivity(Intent(this, PlaylistActivity::class.java)
+                    .putExtra("mode", "local").putExtra("title", name)) })
+        }
+        listBox.addView(groupedRow("plus", "新建歌单", "") {
+            val input = EditText(this).apply { hint = "歌单名称" }
+            android.app.AlertDialog.Builder(this).setTitle("新建歌单").setView(input)
+                .setPositiveButton("创建") { _, _ ->
+                    val name = input.text.toString().trim()
+                    if (name.isNotEmpty()) {
+                        val list = Library.localPlaylists(this)
+                            .map { it.first to it.second.toList() }.toMutableList()
+                        if (list.none { it.first == name }) list.add(name to emptyList())
+                        Library.saveLocalPlaylists(this, list); showLocalPlaylists()
+                    }
+                }.setNegativeButton("取消", null).show()
+        })
+    }
+
+    private fun openPlaylist(key: String, name: String) {
+        startActivity(Intent(this, PlaylistActivity::class.java)
+            .putExtra("mode", "remote").putExtra("key", key).putExtra("title", name))
+    }
+
+    // ---------- 插件页 ----------
     private fun showPlugins() {
         recycler.visibility = View.GONE; scrollView.visibility = View.VISIBLE
         listBox.removeAllViews()
         val plugins = Plugins.list(this)
         if (plugins.isEmpty())
-            listBox.addView(Ui.text(this, "还没有插件。Coda 不内置平台，音乐平台由插件提供，导入 iOS 版同款 .codaplugin 即可。", 14f, Ui.SUB)
-                .apply { maxLines = 4; setPadding(Ui.dp(this@MainActivity,6), Ui.dp(this@MainActivity,10), Ui.dp(this@MainActivity,6), Ui.dp(this@MainActivity,14)) })
+            listBox.addView(Ui.text(this, "还没有插件。导入 iOS 版同款 .codaplugin 即可扩展音源。", 14f, Ui.SUB)
+                .apply { maxLines = 3; setPadding(Ui.dp(this@MainActivity, 6), Ui.dp(this@MainActivity, 10), Ui.dp(this@MainActivity, 6), Ui.dp(this@MainActivity, 14)) })
         plugins.forEach { pl ->
             val on = Plugins.isEnabled(this, pl.id)
-            listBox.addView(settingRow("${pl.name} ${pl.version}",
-                (if (pl.sources.isNotEmpty()) pl.sources.joinToString("/") + " · " else "") + if (on) "已启用" else "已停用") {
+            listBox.addView(groupedRow("puzzle", "${pl.name} ${pl.version}",
+                if (on) "已启用" else "已停用") {
                 Plugins.setEnabled(this, pl.id, !on); showPlugins() })
-            listBox.addView(settingRow("删除 ${pl.name}", "✕") { Plugins.delete(this, pl); showPlugins() })
+            listBox.addView(groupedRow("list", "删除 ${pl.name}", "") {
+                Plugins.delete(this, pl); showPlugins() })
         }
-        listBox.addView(settingRow("从文件导入插件", ".codaplugin ›") {
+        listBox.addView(groupedRow("download", "从文件导入插件", ".codaplugin") {
             val i = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
                 type = "*/*"; addCategory(Intent.CATEGORY_OPENABLE) }
             startActivityForResult(i, 42)
         })
-        listBox.addView(settingRow("从网址安装插件", "›") {
+        listBox.addView(groupedRow("cloud", "从网址安装插件", "") {
             val input = EditText(this).apply { hint = "https://…/xxx.codaplugin" }
             android.app.AlertDialog.Builder(this).setTitle("从网址安装插件").setView(input)
                 .setPositiveButton("安装") { _, _ ->
@@ -231,86 +419,83 @@ class MainActivity : Activity() {
         }
     }
 
-    // ---------- 设置页 ----------
-    private fun settingRow(label: String, value: String, onClick: () -> Unit): View {
+    // ---------- iOS 分组列表组件 ----------
+    private fun groupCard() = Ui.col(this).apply {
+        background = Ui.glass(this@MainActivity, 14)
+        layoutParams = LinearLayout.LayoutParams(-1, -2)
+            .apply { bottomMargin = Ui.dp(this@MainActivity, 18) }
+    }
+    private fun separator() = View(this).apply {
+        setBackgroundColor(Ui.SEP)
+        layoutParams = LinearLayout.LayoutParams(-1, 1)
+            .apply { leftMargin = Ui.dp(this@MainActivity, 52) }
+    }
+    private fun groupedRow(icon: String, label: String, value: String,
+                           inGroup: Boolean = false, onClick: () -> Unit): View {
         val row = Ui.row(this).apply {
-            background = Ui.glass(this@MainActivity, 16)
-            setPadding(Ui.dp(this@MainActivity, 16), Ui.dp(this@MainActivity, 14),
-                Ui.dp(this@MainActivity, 16), Ui.dp(this@MainActivity, 14))
-            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = Ui.dp(this@MainActivity, 10) }
+            if (!inGroup) {
+                background = Ui.glass(this@MainActivity, 14)
+                layoutParams = LinearLayout.LayoutParams(-1, -2)
+                    .apply { bottomMargin = Ui.dp(this@MainActivity, 10) }
+            }
+            setPadding(Ui.dp(this@MainActivity, 16), Ui.dp(this@MainActivity, 13),
+                Ui.dp(this@MainActivity, 14), Ui.dp(this@MainActivity, 13))
             setOnClickListener { onClick() }
         }
-        row.addView(Ui.text(this, label, 16f, Ui.TEXT, true).apply {
-            layoutParams = LinearLayout.LayoutParams(0, -2, 1f) })
-        row.addView(Ui.text(this, value, 15f, Ui.ACCENT, true))
+        row.addView(IconView(this, icon, Ui.ACCENT).apply {
+            layoutParams = LinearLayout.LayoutParams(Ui.dp(this@MainActivity, 24), Ui.dp(this@MainActivity, 24)) })
+        row.addView(Ui.text(this, label, 16f, Ui.TEXT).apply {
+            layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+                .apply { leftMargin = Ui.dp(this@MainActivity, 12) } })
+        if (value.isNotEmpty()) row.addView(Ui.text(this, value, 15f, Ui.SUB))
+        row.addView(IconView(this, "chevron", Ui.SUB).apply {
+            layoutParams = LinearLayout.LayoutParams(Ui.dp(this@MainActivity, 18), Ui.dp(this@MainActivity, 18))
+                .apply { leftMargin = Ui.dp(this@MainActivity, 4) } })
         return row
     }
-
-    private fun sectionTitle(t: String) = Ui.text(this, t, 15f, Ui.SUB, true).apply {
-        setPadding(Ui.dp(this@MainActivity, 6), Ui.dp(this@MainActivity, 16), 0, Ui.dp(this@MainActivity, 8)) }
-
-    private fun showSettings() {
-        recycler.visibility = View.GONE; scrollView.visibility = View.VISIBLE
-        listBox.removeAllViews()
-        listBox.addView(sectionTitle("外观主题"))
-        listBox.addView(settingRow("音源", if (Store.source(this) == "netease") "网易云" else "酷我") {
-            val next = if (Store.source(this) == "netease") "kuwo" else "netease"
-            Store.setSource(this, next); Api.preferred = next; showSettings()
-        })
-        listBox.addView(settingRow("音质", if (Store.quality(this) == "128kmp3") "标准 128k" else "高品质 320k") {
-            val next = if (Store.quality(this) == "128kmp3") "320kmp3" else "128kmp3"
-            Store.setQuality(this, next); Api.quality = next; showSettings()
-        })
-        listBox.addView(sectionTitle("播放、音效与歌单"))
-        listBox.addView(settingRow("歌词", if (Store.lyricsOn(this)) "开" else "关") {
-            Store.setLyricsOn(this, !Store.lyricsOn(this)); showSettings()
-        })
-        listBox.addView(settingRow("插件管理", "${Plugins.list(this).size} 个 ›") {
-            titleView.text = "插件"; showPlugins() })
-        listBox.addView(sectionTitle("外观、歌词与交互"))
-        listBox.addView(settingRow("深色模式", if (Store.dark(this)) "开" else "关") {
-            Store.setDark(this, !Store.dark(this)); recreate()
-        })
-        listBox.addView(sectionTitle("音源、存储与系统"))
-        listBox.addView(settingRow("检查更新", "›") { checkUpdate() })
-        listBox.addView(Ui.text(this, "Coda 安卓版 1.2.0 · 页面/设置/插件对齐 iOS 版\n内置酷我/网易云双源兜底，可导入 iOS .codaplugin 插件", 13f, Ui.SUB).apply {
-            maxLines = 3; setPadding(Ui.dp(this@MainActivity, 6), Ui.dp(this@MainActivity, 14), 0, 0) })
-    }
-
-    private fun checkUpdate() {
-        Toast.makeText(this, "正在检查更新…", Toast.LENGTH_SHORT).show()
-        thread {
-            val msg = try {
-                val url = java.net.URL("https://gh-proxy.com/https://github.com/Xiasiyu123/toolbox/releases/download/latest/Coda-Android.apk")
-                val c = url.openConnection() as java.net.HttpURLConnection
-                c.requestMethod = "HEAD"; c.connectTimeout = 10000; c.readTimeout = 10000
-                val ok = c.responseCode in 200..399
-                c.disconnect()
-                if (ok) "工具箱主页有最新版 Coda-Android.apk，可下载覆盖安装" else "暂时查不到更新，稍后再试"
-            } catch (e: Exception) { "检查更新失败：${e.message}" }
-            main.post { Toast.makeText(this, msg, Toast.LENGTH_LONG).show() }
-        }
-    }
+    private fun sectionTitle(t: String) = Ui.text(this, t, 20f, Ui.TEXT, true).apply {
+        setPadding(Ui.dp(this@MainActivity, 4), Ui.dp(this@MainActivity, 14), 0, Ui.dp(this@MainActivity, 10)) }
 
     private fun loadChart(chart: Pair<String, Int>) {
-        titleView.text = chart.first
-        // 缓存秒开：先显示上次榜单，后台刷新
+        titleView.text = chart.first; subtitleView.text = "榜单"
         val cached = Store.cachedSongs(this, "chart" + chart.second)
-        if (cached.isNotEmpty()) showSongs(cached, "", chartChips = true) else showLoading()
+        if (cached.isNotEmpty()) showSongs(cached, "", header = chartChips(chart)) else showLoading()
         thread {
             try {
                 val songs = Api.chart(chart.second)
                 Store.cacheSongs(this, "chart" + chart.second, songs)
-                main.post { showSongs(songs, "榜单加载失败，检查网络后重试", chartChips = true) }
+                main.post { showSongs(songs, "榜单加载失败，检查网络后重试", header = chartChips(chart)) }
             } catch (e: Exception) {
-                main.post { if (cached.isEmpty()) showSongs(emptyList(), "榜单加载失败：${e.message}", chartChips = true) }
+                main.post { if (cached.isEmpty())
+                    showSongs(emptyList(), "榜单加载失败：${e.message}", header = chartChips(chart)) }
             }
         }
     }
 
+    private fun chartChips(current: Pair<String, Int>): View {
+        val chips = Ui.row(this).apply {
+            setPadding(0, Ui.dp(this@MainActivity, 4), 0, Ui.dp(this@MainActivity, 12))
+            layoutParams = RecyclerView.LayoutParams(-1, -2) }
+        charts.forEach { chart ->
+            val active = chart == current
+            chips.addView(Ui.text(this, chart.first, 14f,
+                if (active) Color.WHITE else Ui.TEXT, true).apply {
+                background = if (active) Ui.rounded(Ui.ACCENT, 16, this@MainActivity)
+                             else Ui.rounded(Ui.FILL, 16, this@MainActivity)
+                setPadding(Ui.dp(this@MainActivity, 14), Ui.dp(this@MainActivity, 7),
+                    Ui.dp(this@MainActivity, 14), Ui.dp(this@MainActivity, 7))
+                layoutParams = LinearLayout.LayoutParams(-2, -2)
+                    .apply { rightMargin = Ui.dp(this@MainActivity, 8) }
+                setOnClickListener { loadChart(chart) }
+            })
+        }
+        return chips
+    }
+
     private fun doSearch(kw: String) {
         tab = "search"
-        titleView.text = "搜索「$kw」"
+        Library.addSearchHistory(this, kw)
+        titleView.text = "搜索"; subtitleView.text = "「$kw」"
         showLoading()
         thread {
             try {
@@ -329,11 +514,44 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER; setPadding(0, Ui.dp(this@MainActivity, 40), 0, 0) })
     }
 
+    /** 长按歌曲菜单：收藏/下载/加入歌单/搜歌手/分享（真实功能） */
+    fun songMenu(song: Song) {
+        val options = arrayOf(
+            if (Store.isFavorite(this, song)) "取消收藏" else "收藏",
+            "下载", "加入本地歌单", "搜索歌手「${song.artist}」", "分享")
+        android.app.AlertDialog.Builder(this).setTitle(song.name)
+            .setItems(options) { _, which ->
+                when (which) {
+                    0 -> { Store.toggleFavorite(this, song)
+                        Toast.makeText(this, "已更新收藏", Toast.LENGTH_SHORT).show() }
+                    1 -> { Toast.makeText(this, "开始下载…", Toast.LENGTH_SHORT).show()
+                        Downloader.download(this, song) { _, msg ->
+                            Toast.makeText(this, msg, Toast.LENGTH_LONG).show() } }
+                    2 -> {
+                        val names = Library.localPlaylists(this).map { it.first }
+                        if (names.isEmpty()) {
+                            Library.addToLocalPlaylist(this, "我喜欢的歌单", song)
+                            Toast.makeText(this, "已加入「我喜欢的歌单」", Toast.LENGTH_SHORT).show()
+                        } else android.app.AlertDialog.Builder(this).setTitle("加入歌单")
+                            .setItems(names.toTypedArray()) { _, i ->
+                                Library.addToLocalPlaylist(this, names[i], song)
+                                Toast.makeText(this, "已加入「${names[i]}」", Toast.LENGTH_SHORT).show()
+                            }.show()
+                    }
+                    3 -> doSearch(song.artist)
+                    4 -> startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_TEXT, "${song.name} - ${song.artist}（Coda 分享）")
+                    }, "分享歌曲"))
+                }
+            }.show()
+    }
+
     private inner class SongAdapter(
         private val songs: List<Song>, private val header: View?
     ) : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
         inner class Holder(val row: LinearLayout, val cover: ImageView,
-                           val name: TextView, val sub: TextView, val heart: TextView)
+                           val name: TextView, val sub: TextView, val heart: IconView)
             : RecyclerView.ViewHolder(row)
         inner class HeaderHolder(v: View) : RecyclerView.ViewHolder(v)
         override fun getItemViewType(pos: Int) = if (header != null && pos == 0) 1 else 0
@@ -341,27 +559,27 @@ class MainActivity : Activity() {
         override fun onCreateViewHolder(parent: ViewGroup, type: Int): RecyclerView.ViewHolder {
             if (type == 1) return HeaderHolder(header!!)
             val row = Ui.row(this@MainActivity).apply {
-                background = Ui.glass(this@MainActivity, 16)
-                setPadding(Ui.dp(this@MainActivity, 10), Ui.dp(this@MainActivity, 8),
-                    Ui.dp(this@MainActivity, 10), Ui.dp(this@MainActivity, 8))
-                layoutParams = RecyclerView.LayoutParams(-1, -2).apply {
-                    bottomMargin = Ui.dp(this@MainActivity, 8) }
+                setPadding(Ui.dp(this@MainActivity, 4), Ui.dp(this@MainActivity, 7),
+                    Ui.dp(this@MainActivity, 4), Ui.dp(this@MainActivity, 7))
+                layoutParams = RecyclerView.LayoutParams(-1, -2)
             }
             val cover = ImageView(this@MainActivity).apply {
-                layoutParams = LinearLayout.LayoutParams(Ui.dp(this@MainActivity, 52), Ui.dp(this@MainActivity, 52))
+                layoutParams = LinearLayout.LayoutParams(Ui.dp(this@MainActivity, 50), Ui.dp(this@MainActivity, 50))
                 scaleType = ImageView.ScaleType.CENTER_CROP
-                background = Ui.rounded(Color.parseColor("#E5E5EA"), 10, this@MainActivity)
+                background = Ui.rounded(Color.parseColor("#E5E5EA"), 8, this@MainActivity)
                 clipToOutline = true
             }
             val texts = Ui.col(this@MainActivity).apply {
                 layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
                     .apply { leftMargin = Ui.dp(this@MainActivity, 12) } }
-            val name = Ui.text(this@MainActivity, "", 16f, Ui.TEXT, true)
+            val name = Ui.text(this@MainActivity, "", 16f, Ui.TEXT)
             val sub = Ui.text(this@MainActivity, "", 13f, Ui.SUB)
             texts.addView(name); texts.addView(sub)
-            val heart = Ui.text(this@MainActivity, "♡", 22f, Ui.SUB).apply {
-                setPadding(Ui.dp(this@MainActivity, 12), Ui.dp(this@MainActivity, 6),
-                    Ui.dp(this@MainActivity, 6), Ui.dp(this@MainActivity, 6)) }
+            val heart = IconView(this@MainActivity, "heart", Ui.SUB).apply {
+                layoutParams = LinearLayout.LayoutParams(Ui.dp(this@MainActivity, 36), Ui.dp(this@MainActivity, 36))
+                setPadding(Ui.dp(this@MainActivity, 7), Ui.dp(this@MainActivity, 7),
+                    Ui.dp(this@MainActivity, 7), Ui.dp(this@MainActivity, 7))
+            }
             row.addView(cover); row.addView(texts); row.addView(heart)
             return Holder(row, cover, name, sub, heart)
         }
@@ -372,13 +590,10 @@ class MainActivity : Activity() {
             holder.name.text = song.name
             holder.sub.text = song.artist + if (song.album.isNotEmpty()) " · ${song.album}" else ""
             Ui.loadCover(holder.cover, song.cover)
-            val fav = Store.isFavorite(this@MainActivity, song)
-            holder.heart.text = if (fav) "♥" else "♡"
-            holder.heart.setTextColor(if (fav) Ui.ACCENT else Ui.SUB)
+            holder.heart.setColor(if (Store.isFavorite(this@MainActivity, song)) Ui.ACCENT else Ui.SUB)
             holder.heart.setOnClickListener {
                 val f = Store.toggleFavorite(this@MainActivity, song)
-                holder.heart.text = if (f) "♥" else "♡"
-                holder.heart.setTextColor(if (f) Ui.ACCENT else Ui.SUB)
+                holder.heart.setColor(if (f) Ui.ACCENT else Ui.SUB)
             }
             holder.row.setOnClickListener {
                 Queue.songs = songs
@@ -387,28 +602,11 @@ class MainActivity : Activity() {
                 playViaService(idx)
                 refreshBottom()
             }
+            holder.row.setOnLongClickListener { songMenu(song); true }
         }
     }
 
-    private fun showSongs(songs: List<Song>, emptyTip: String, chartChips: Boolean = false) {
-        currentSongs = songs
-        var header: View? = null
-        if (chartChips) {
-            val chips = Ui.row(this).apply {
-                setPadding(0, Ui.dp(this@MainActivity, 4), 0, Ui.dp(this@MainActivity, 10))
-                layoutParams = RecyclerView.LayoutParams(-1, -2) }
-            charts.forEach { chart ->
-                chips.addView(Ui.text(this, chart.first, 14f,
-                    if (titleView.text == chart.first) Color.WHITE else Ui.TEXT, true).apply {
-                    background = if (titleView.text == chart.first) Ui.rounded(Ui.ACCENT, 16, this@MainActivity) else Ui.glass(this@MainActivity, 16)
-                    setPadding(Ui.dp(this@MainActivity, 14), Ui.dp(this@MainActivity, 7),
-                        Ui.dp(this@MainActivity, 14), Ui.dp(this@MainActivity, 7))
-                    layoutParams = LinearLayout.LayoutParams(-2, -2).apply { rightMargin = Ui.dp(this@MainActivity, 8) }
-                    setOnClickListener { loadChart(chart) }
-                })
-            }
-            header = chips
-        }
+    private fun showSongs(songs: List<Song>, emptyTip: String, header: View? = null) {
         if (songs.isEmpty()) {
             recycler.visibility = View.GONE; scrollView.visibility = View.VISIBLE
             listBox.removeAllViews()
@@ -421,50 +619,17 @@ class MainActivity : Activity() {
         recycler.adapter = SongAdapter(songs, header)
     }
 
-    private fun playViaService(idx: Int) {
-        // 服务与界面同进程，队列已共享；用 MediaController 自定义命令触发
+    fun playViaService(idx: Int) {
         val c = controller
         if (c != null) {
             Queue.index = idx - 1
-            c.sendCustomCommand(androidx.media3.session.SessionCommand(PlaybackService.CMD_NEXT, Bundle.EMPTY), Bundle.EMPTY)
+            c.sendCustomCommand(androidx.media3.session.SessionCommand(
+                PlaybackService.CMD_NEXT, Bundle.EMPTY), Bundle.EMPTY)
         } else {
             Queue.index = idx
             thread { Thread.sleep(600); main.post { playViaService(idx) } }
         }
         refreshBottom()
-    }
-
-    private fun songRow(song: Song, onClick: () -> Unit): View {
-        val row = Ui.row(this).apply {
-            background = Ui.glass(this@MainActivity, 16)
-            setPadding(Ui.dp(this@MainActivity, 10), Ui.dp(this@MainActivity, 8),
-                Ui.dp(this@MainActivity, 10), Ui.dp(this@MainActivity, 8))
-            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = Ui.dp(this@MainActivity, 8) }
-            setOnClickListener { onClick() }
-        }
-        val cover = ImageView(this).apply {
-            layoutParams = LinearLayout.LayoutParams(Ui.dp(this@MainActivity, 52), Ui.dp(this@MainActivity, 52))
-            scaleType = ImageView.ScaleType.CENTER_CROP
-            background = Ui.rounded(Color.parseColor("#E5E5EA"), 10, this@MainActivity)
-            clipToOutline = true
-        }
-        Ui.loadCover(cover, song.cover)
-        val texts = Ui.col(this).apply { layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
-            .apply { leftMargin = Ui.dp(this@MainActivity, 12) } }
-        texts.addView(Ui.text(this, song.name, 16f, Ui.TEXT, true))
-        texts.addView(Ui.text(this, song.artist + if (song.album.isNotEmpty()) " · ${song.album}" else "", 13f, Ui.SUB))
-        val heart = Ui.text(this, if (Store.isFavorite(this, song)) "♥" else "♡", 22f,
-            if (Store.isFavorite(this, song)) Ui.ACCENT else Ui.SUB).apply {
-            setPadding(Ui.dp(this@MainActivity, 12), Ui.dp(this@MainActivity, 6),
-                Ui.dp(this@MainActivity, 6), Ui.dp(this@MainActivity, 6))
-            setOnClickListener {
-                val fav = Store.toggleFavorite(this@MainActivity, song)
-                text = if (fav) "♥" else "♡"
-                setTextColor(if (fav) Ui.ACCENT else Ui.SUB)
-            }
-        }
-        row.addView(cover); row.addView(texts); row.addView(heart)
-        return row
     }
 
     private fun connectController() {
@@ -482,12 +647,20 @@ class MainActivity : Activity() {
 
     private fun refreshBottom() {
         val song = Queue.current ?: run { bottomBar.visibility = View.GONE; return }
-        bottomBar.visibility = View.VISIBLE
+        bottomBar.visibility = if (Store.bool(this, "bottomBar", true)) View.VISIBLE else View.GONE
         bottomTitle.text = song.name
         bottomArtist.text = Queue.status.ifEmpty { song.artist }
-        if (!Store.bool(this, "bottomBar", true)) bottomBar.visibility = View.GONE
         Ui.loadCover(bottomCover, song.cover)
-        playBtn.text = if (controller?.isPlaying == true) "⏸" else "▶"
+        // 播放/暂停图标切换（重建图标视图内容）
+        val playing = controller?.isPlaying == true
+        val idx = bottomBar.indexOfChild(playIcon)
+        val fresh = IconView(this, if (playing) "pause" else "play", Ui.TEXT).apply {
+            layoutParams = LinearLayout.LayoutParams(Ui.dp(this@MainActivity, 34), Ui.dp(this@MainActivity, 34))
+            setPadding(Ui.dp(this@MainActivity, 5), Ui.dp(this@MainActivity, 5),
+                Ui.dp(this@MainActivity, 5), Ui.dp(this@MainActivity, 5))
+            setOnClickListener { controller?.let { if (it.isPlaying) it.pause() else it.play() } }
+        }
+        bottomBar.removeViewAt(idx); bottomBar.addView(fresh, idx); playIcon = fresh
     }
 
     private val ticker = object : Runnable {

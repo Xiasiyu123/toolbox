@@ -68,11 +68,21 @@ class PlaybackService : MediaSessionService() {
             .setAudioAttributes(
                 AudioAttributes.Builder().setUsage(C.USAGE_MEDIA)
                     .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(), true)
-            .setHandleAudioBecomingNoisy(true)
+            .setHandleAudioBecomingNoisy(Store.bool(this, "noisyPause", true))
             .setWakeMode(C.WAKE_MODE_NETWORK)
             .build()
         applyEq()
         startAutoMixMonitor()
+        // 连接车载蓝牙自动播放（设置开关真实生效）
+        try {
+            registerReceiver(object : android.content.BroadcastReceiver() {
+                override fun onReceive(c: android.content.Context?, i: Intent?) {
+                    if (Store.bool(this@PlaybackService, "carAutoPlay") &&
+                        Store.str(this@PlaybackService, "carMode", "仅车载蓝牙") != "关闭" &&
+                        Queue.current != null && !player.isPlaying) player.play()
+                }
+            }, android.content.IntentFilter("android.bluetooth.device.action.ACL_CONNECTED"))
+        } catch (e: Exception) { }
         player.addListener(object : Player.Listener {
             override fun onPlaybackStateChanged(state: Int) {
                 if (state == Player.STATE_ENDED) playAt(Queue.index + 1)
@@ -121,12 +131,17 @@ class PlaybackService : MediaSessionService() {
         Queue.index = i
         Queue.status = "加载中…"
         if (Queue.eqDirty) { Queue.eqDirty = false; applyEq() }
-        Store.addHistory(this, song)
+        Store.addHistory(this, song); Library.bumpPlayCount(this, song)
         Thread {
             try {
                 val cached = java.io.File(java.io.File(cacheDir, "music"),
                     "${song.source}-${song.id}.mp3")
-                val url = if (!forceCross && cached.exists() && cached.length() > 100_000)
+                val localFile = Library.downloadFile(this, song)
+                val url = if (song.source == "local" && song.extra.isNotEmpty())
+                    Uri.fromFile(java.io.File(song.extra)).toString()
+                    else if (!forceCross && localFile.exists() && localFile.length() > 100_000)
+                    Uri.fromFile(localFile).toString()
+                    else if (!forceCross && cached.exists() && cached.length() > 100_000)
                     Uri.fromFile(cached).toString()
                     else if (forceCross) Api.playUrl(Song(song.id, song.name, song.artist,
                         song.album, song.cover, "cross:" + song.source, song.extra))

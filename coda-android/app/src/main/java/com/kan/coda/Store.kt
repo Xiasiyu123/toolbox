@@ -54,3 +54,88 @@ object Store {
         save(c, "history", list.take(100))
     }
 }
+
+/** 本地歌单 / 下载 / 搜索历史 / 听歌统计（真实落盘） */
+object Library {
+    private fun prefs(c: Context) = c.getSharedPreferences("coda", Context.MODE_PRIVATE)
+
+    fun localPlaylists(c: Context): MutableList<Pair<String, MutableList<Song>>> {
+        val arr = JSONArray(prefs(c).getString("localPlaylists", "[]"))
+        val out = mutableListOf<Pair<String, MutableList<Song>>>()
+        for (i in 0 until arr.length()) {
+            val o = arr.getJSONObject(i); val songs = o.optJSONArray("songs") ?: JSONArray()
+            out.add(o.optString("name") to MutableList(songs.length()) { Song.fromJson(songs.getJSONObject(it)) })
+        }
+        return out
+    }
+    fun saveLocalPlaylists(c: Context, list: List<Pair<String, List<Song>>>) {
+        val arr = JSONArray()
+        list.forEach { (name, songs) ->
+            val sa = JSONArray(); songs.forEach { sa.put(it.toJson()) }
+            arr.put(org.json.JSONObject().put("name", name).put("songs", sa))
+        }
+        prefs(c).edit().putString("localPlaylists", arr.toString()).apply()
+    }
+    fun addToLocalPlaylist(c: Context, name: String, s: Song) {
+        val list = localPlaylists(c).map { it.first to it.second.toMutableList() }.toMutableList()
+        val target = list.firstOrNull { it.first == name }
+            ?: (name to mutableListOf<Song>()).also { list.add(it) }
+        if (target.second.none { it.id == s.id && it.source == s.source }) target.second.add(s)
+        saveLocalPlaylists(c, list)
+    }
+
+    fun downloads(c: Context): MutableList<Song> {
+        val arr = JSONArray(prefs(c).getString("downloads", "[]"))
+        return MutableList(arr.length()) { Song.fromJson(arr.getJSONObject(it)) }
+    }
+    fun addDownload(c: Context, s: Song) {
+        val list = downloads(c)
+        list.removeAll { it.id == s.id && it.source == s.source }; list.add(0, s)
+        val arr = JSONArray(); list.forEach { arr.put(it.toJson()) }
+        prefs(c).edit().putString("downloads", arr.toString()).apply()
+    }
+    fun downloadFile(c: Context, s: Song) =
+        java.io.File(java.io.File(c.getExternalFilesDir(null), "downloads").apply { mkdirs() },
+            (s.source + "_" + s.id).replace(Regex("[^A-Za-z0-9_-]"), "_") + ".mp3")
+
+    fun searchHistory(c: Context): List<String> =
+        (prefs(c).getString("searchHistory", "") ?: "").split("\n").filter { it.isNotEmpty() }
+    fun addSearchHistory(c: Context, kw: String) {
+        val list = (listOf(kw) + searchHistory(c)).distinct().take(12)
+        prefs(c).edit().putString("searchHistory", list.joinToString("\n")).apply()
+    }
+    fun clearSearchHistory(c: Context) = prefs(c).edit().remove("searchHistory").apply()
+
+    fun bumpPlayCount(c: Context, s: Song) {
+        val key = "playCount." + s.source + ":" + s.id
+        prefs(c).edit().putInt(key, prefs(c).getInt(key, 0) + 1)
+            .putInt("playCountTotal", prefs(c).getInt("playCountTotal", 0) + 1).apply()
+    }
+    fun totalPlays(c: Context) = prefs(c).getInt("playCountTotal", 0)
+}
+
+object Downloader {
+    /** 下载歌曲到本地（真实文件），回调主线程 */
+    fun download(c: Context, s: Song, done: (Boolean, String) -> Unit) {
+        val main = android.os.Handler(android.os.Looper.getMainLooper())
+        kotlin.concurrent.thread {
+            try {
+                val url = Api.playUrl(s)
+                if (url.isEmpty()) throw Exception("拿不到播放链接")
+                val conn = java.net.URL(url).openConnection() as java.net.HttpURLConnection
+                conn.connectTimeout = 10000; conn.readTimeout = 30000
+                conn.setRequestProperty("User-Agent",
+                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120.0 Safari/537.36")
+                conn.setRequestProperty("Referer", "https://www.kuwo.cn/")
+                val file = Library.downloadFile(c, s)
+                conn.inputStream.use { input -> file.outputStream().use { input.copyTo(it) } }
+                conn.disconnect()
+                if (file.length() < 100_000) { file.delete(); throw Exception("文件太小，可能被拦截") }
+                Library.addDownload(c, s)
+                main.post { done(true, "已下载《${s.name}》") }
+            } catch (e: Exception) {
+                main.post { done(false, "下载失败：${e.message}") }
+            }
+        }
+    }
+}
