@@ -33,6 +33,7 @@ class MainActivity : Activity() {
     private var selectedPos = 0
     private var topBarFocusedOnce = false
     private var partIndex = 0
+    private var lastItem: Item? = null
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
 
@@ -188,7 +189,10 @@ class MainActivity : Activity() {
         pool.execute {
             try {
                 val d = Api.detail(item.id)
-                runOnUiThread { detail = d; partIndex = 0; renderDetail(item) }
+                runOnUiThread { detail = d; lastItem = item
+                val prog = Store.progress(this, d.id)
+                partIndex = if (prog != null) d.parts.indexOfFirst { it.play == prog.optString("play") }.coerceAtLeast(0) else 0
+                renderDetail(item) }
             } catch (e: Exception) { runOnUiThread { status.text = "详情加载失败：${e.message}" } }
         }
     }
@@ -212,7 +216,8 @@ class MainActivity : Activity() {
         }
         row.addView(favBtn)
         val prog = Store.progress(this, d.id)
-        if (prog != null) row.addView(btn("继续看 ${prog.optString("epLabel")}") {
+        if (prog != null) row.addView(btn("继续看 ${prog.optString("epLabel")} · ${Store.fmtMs(prog.optLong("posMs"))}" +
+            if (prog.optLong("durMs") > 0) "/${Store.fmtMs(prog.optLong("durMs"))}" else "") {
             val pi = d.parts.indexOfFirst { it.play == prog.optString("play") }.coerceAtLeast(0)
             playEpisode(pi, prog.optInt("epIndex"), prog.optLong("posMs"))
         })
@@ -272,13 +277,27 @@ class MainActivity : Activity() {
                                 setColor(Color.parseColor("#2a2a3a")); cornerRadius = dp(8).toFloat()
                             }
                         }
-                        tv.text = part.episodes[p]; return tv
+                        val ep = Store.epProgress(this@MainActivity, d.id, part.play, p)
+                        val pos = ep?.optLong("posMs") ?: 0; val dur = ep?.optLong("durMs") ?: 0
+                        tv.text = when {
+                            dur > 0 && pos > dur * 95 / 100 -> part.episodes[p] + " ✓"
+                            pos > 5000 -> part.episodes[p] + " ▶" + Store.fmtMs(pos)
+                            else -> part.episodes[p]
+                        }
+                        return tv
                     }
                 }
-                setOnItemClickListener { _, _, pos, _ -> playEpisode(partIndex, pos, 0) }
+                setOnItemClickListener { _, _, pos, _ ->
+                    playEpisode(partIndex, pos, Store.epResumeMs(this@MainActivity, d.id, part.play, pos)) }
             }
             detailPanel.addView(epGrid, LinearLayout.LayoutParams(-1, 0, 1f))
-            epGrid.post { epGrid.requestFocus(); if (part.episodes.isNotEmpty()) epGrid.setSelection(0) }
+            epGrid.post { epGrid.requestFocus()
+                if (part.episodes.isNotEmpty()) {
+                    val prog2 = Store.progress(this, d.id)
+                    val sel = if (prog2 != null && prog2.optString("play") == part.play)
+                        prog2.optInt("epIndex").coerceIn(0, part.episodes.size - 1) else 0
+                    epGrid.setSelection(sel)
+                } }
         }
         status.text = "返回键回列表"
     }
@@ -294,6 +313,14 @@ class MainActivity : Activity() {
             putExtra("epIndex", epIdx); putExtra("resumeMs", resumeMs)
             putExtra("introSec", intro); putExtra("outroSec", outro)
         })
+    }
+
+    override fun onResume() {
+        super.onResume()
+        // 从播放页返回：刷新继续看/选集进度标记与历史列表
+        val item = lastItem
+        if (detailPanel.visibility == View.VISIBLE && item != null && detail != null) renderDetail(item)
+        else if (mode == "history") showLocal("history")
     }
 
     override fun onBackPressed() {
