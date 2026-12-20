@@ -711,12 +711,16 @@ edit("Sources/Coda/Core/Player/NowPlayingManager.swift", [
                     ? Double(AudioStudioManager.shared.tuning.effectivePlaybackRate) : 0.0
             }
         }
-        // CarPlay 仪表盘卡片系统不显示播放时间数字(Kan 实机确认)。
-        // 根源: CarUp 下 CarPlayConnector.shared.isConnected 为 false,
-        // 旧版以它为条件拼时间后缀, 后缀被去掉不显示。改: 不依赖
-        // CarPlay 检测, 时间无条件拼进下行最前面
-        // 「1:23/4:05 · 歌名 - 歌手」, 每秒 tick 更新。先剥旧
-        // 前缀/后缀防叠加。
+        // Kan 2026-12-20: 时间改显示在进度条两端(前面已播、
+        // 后面总时长), 不要拼在歌名行。查证(Apple 文档/成熟
+        // 写法): 两端时间标签由系统根据 duration+elapsed+rate
+        // 生成, App 不能自定义位置/格式; 必须齐全且为当前值,
+        // isLiveStream 须为 false(true 会隐藏进度条改直播标识),
+        // mediaType=audio、defaultRate、persistentID、
+        // currentPlaybackDate 一并补齐。仪表盘小卡片系统只给
+        // 细进度条不给时间数字, 点开 Now Playing 全屏页才有
+        // 两端时间(右端系统显示剩余时长)。歌名行只留歌名歌手,
+        // 先剥掉旧版拼的时间前缀/后缀防残留。
         if var artist = info[MPMediaItemPropertyArtist] as? String {
             if let range = artist.range(of: " · ") {
                 let prefix = artist[..<range.lowerBound]
@@ -730,11 +734,6 @@ edit("Sources/Coda/Core/Player/NowPlayingManager.swift", [
                     artist = String(artist[..<range.lowerBound])
                 }
             }
-            #if os(iOS)
-            if clockDuration > 0 {
-                artist = "\(Self.codaClockText(clockElapsed))/\(Self.codaClockText(clockDuration)) · " + artist
-            }
-            #endif
             info[MPMediaItemPropertyArtist] = artist
         }
         // 三件套兜底齐全: duration/elapsed/rate 缺一不可
@@ -747,8 +746,27 @@ edit("Sources/Coda/Core/Player/NowPlayingManager.swift", [
         if info[MPNowPlayingInfoPropertyPlaybackRate] == nil {
             info[MPNowPlayingInfoPropertyPlaybackRate] = (player?.isPlaying == true) ? 1.0 : 0.0
         }
-        info[MPNowPlayingInfoPropertyDefaultPlaybackRate] = 1.0
-        info.removeValue(forKey: MPNowPlayingInfoPropertyIsLiveStream)
+        // 播放中 rate 必须 >0, 否则系统按暂停处理不走进度
+        if player?.isPlaying == true,
+           (info[MPNowPlayingInfoPropertyPlaybackRate] as? Double ?? 0) <= 0 {
+            info[MPNowPlayingInfoPropertyPlaybackRate] = 1.0
+        }
+        let effectiveRate: Double =
+            info[MPNowPlayingInfoPropertyPlaybackRate] as? Double ?? 0
+        info[MPNowPlayingInfoPropertyDefaultPlaybackRate] =
+            effectiveRate > 0 ? effectiveRate : 1.0
+        info[MPNowPlayingInfoPropertyIsLiveStream] = false
+        info[MPNowPlayingInfoPropertyMediaType] =
+            MPNowPlayingInfoMediaType.audio.rawValue
+        info[MPMediaItemPropertyMediaType] = MPMediaType.music.rawValue
+        info[MPNowPlayingInfoPropertyCurrentPlaybackDate] = Date()
+        info.removeValue(forKey: MPNowPlayingInfoPropertyPlaybackProgress)
+        if info[MPMediaItemPropertyPersistentID] == nil {
+            let seed = "\(info[MPMediaItemPropertyTitle] as? String ?? "")|\(info[MPMediaItemPropertyArtist] as? String ?? "")"
+            var hash: UInt64 = 5381
+            for byte in seed.utf8 { hash = hash &* 33 &+ UInt64(byte) }
+            info[MPMediaItemPropertyPersistentID] = NSNumber(value: hash)
+        }
         let rate: Double = info[MPNowPlayingInfoPropertyPlaybackRate] as? Double ?? 0
         lastElapsedPushUptime = ProcessInfo.processInfo.systemUptime
         lastElapsedPushValue = info[MPNowPlayingInfoPropertyElapsedPlaybackTime] as? TimeInterval ?? 0
