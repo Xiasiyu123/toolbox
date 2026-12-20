@@ -29,6 +29,9 @@ class MainActivity : Activity() {
     private var channelId = ""
     private var page = 1
     private var detail: Detail? = null
+    private var posterAdapter: PosterAdapter? = null
+    private var selectedPos = 0
+    private var topBarFocusedOnce = false
     private var partIndex = 0
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
@@ -45,15 +48,23 @@ class MainActivity : Activity() {
         }
         root.addView(title)
         topBar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        val scroll = HorizontalScrollView(this).apply { addView(topBar) }
+        val scroll = HorizontalScrollView(this).apply { isFocusable = false; descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS; addView(topBar) }
         root.addView(scroll, LinearLayout.LayoutParams(-1, dp(52)))
         status = TextView(this).apply { setTextColor(Color.parseColor("#aaaaaa")); textSize = 15f }
         root.addView(status)
         grid = GridView(this).apply {
+            id = View.generateViewId()
             numColumns = 6; horizontalSpacing = dp(14); verticalSpacing = dp(14)
-            setPadding(0, dp(10), 0, 0)
+            setPadding(0, dp(10), 0, dp(10)); clipToPadding = false
+            // TV 焦点模型：GridView 自己拿焦点管选中，格子绝不能 focusable，
+            // 否则焦点进格子后 OK 点击被格子吞掉、列表也不跟随滚动（实机点不动根源）
+            isFocusable = true; isFocusableInTouchMode = true
+            descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
+            itemsCanFocus = false
+            drawSelectorOnTop = true
             selector = GradientDrawable().apply {
-                setStroke(dp(3), Color.parseColor("#ff5a3c")); cornerRadius = dp(10).toFloat()
+                setColor(Color.parseColor("#33ff5a3c"))
+                setStroke(dp(4), Color.parseColor("#ff5a3c")); cornerRadius = dp(10).toFloat()
             }
         }
         root.addView(grid, LinearLayout.LayoutParams(-1, 0, 1f))
@@ -64,7 +75,15 @@ class MainActivity : Activity() {
         root.addView(detailPanel, LinearLayout.LayoutParams(-1, 0, 1f))
         setContentView(root)
 
-        grid.setOnItemClickListener { _, _, pos, _ -> openDetail(currentItems[pos]) }
+        grid.setOnItemClickListener { _, _, pos, _ -> currentItems.getOrNull(pos)?.let { openDetail(it) } }
+        grid.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, pos: Int, id: Long) {
+                selectedPos = pos
+                // 焦点接近底部就预加载下一页（遥控器翻页不靠触摸滚动事件）
+                if (pos >= currentItems.size - 12 && (mode == "latest" || mode == "channel")) loadMore()
+            }
+            override fun onNothingSelected(parent: AdapterView<*>?) {}
+        }
         grid.setOnScrollListener(object : AbsListView.OnScrollListener {
             override fun onScrollStateChanged(v: AbsListView?, s: Int) {}
             override fun onScroll(v: AbsListView?, first: Int, count: Int, total: Int) {
@@ -81,6 +100,7 @@ class MainActivity : Activity() {
     }
 
     private fun btn(text: String, onClick: () -> Unit) = Button(this).apply {
+        id = View.generateViewId(); nextFocusDownId = grid.id
         this.text = text; textSize = 16f; setTextColor(Color.WHITE)
         background = GradientDrawable().apply {
             setColor(Color.parseColor("#2a2a3a")); cornerRadius = dp(20).toFloat()
@@ -100,13 +120,17 @@ class MainActivity : Activity() {
         topBar.addView(btn("搜索") { showSearch() })
         topBar.addView(btn("收藏") { showLocal("fav") })
         topBar.addView(btn("历史") { showLocal("history") })
-        topBar.getChildAt(0)?.requestFocus()
+        topBar.getChildAt(0)?.let { grid.nextFocusUpId = it.id }
+        if (!topBarFocusedOnce) { topBarFocusedOnce = true; topBar.getChildAt(0)?.requestFocus() }
     }
 
     private fun showGrid(items: List<Item>, msg: String) {
         detailPanel.visibility = View.GONE; grid.visibility = View.VISIBLE
-        currentItems = items; status.text = msg
-        grid.adapter = PosterAdapter(items)
+        currentItems = items; status.text = msg; selectedPos = 0
+        val ad = posterAdapter
+        if (ad == null) { posterAdapter = PosterAdapter(items.toMutableList()); grid.adapter = posterAdapter }
+        else ad.setItems(items)
+        if (items.isNotEmpty()) grid.setSelection(0)
     }
 
     private fun loadLatest() {
@@ -132,7 +156,10 @@ class MainActivity : Activity() {
                 val items = if (mode == "latest") Api.latest(next) else Api.videos(channelId, next)
                 runOnUiThread {
                     loadingMore = false
-                    if (items.isNotEmpty()) { page = next; showGrid(currentItems + items, status.text.toString()) }
+                    if (items.isNotEmpty()) {
+                        page = next; currentItems = currentItems + items
+                        posterAdapter?.addItems(items)
+                    }
                 }
             } catch (e: Exception) { loadingMore = false }
         }
@@ -225,6 +252,13 @@ class MainActivity : Activity() {
         } else {
             val epGrid = GridView(this).apply {
                 numColumns = 8; horizontalSpacing = dp(10); verticalSpacing = dp(10)
+                isFocusable = true; isFocusableInTouchMode = true
+                descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
+                itemsCanFocus = false; drawSelectorOnTop = true
+                selector = GradientDrawable().apply {
+                    setColor(Color.parseColor("#33ff5a3c"))
+                    setStroke(dp(4), Color.parseColor("#ff5a3c")); cornerRadius = dp(8).toFloat()
+                }
                 adapter = object : BaseAdapter() {
                     override fun getCount() = part.episodes.size
                     override fun getItem(p: Int) = part.episodes[p]
@@ -232,13 +266,10 @@ class MainActivity : Activity() {
                     override fun getView(p: Int, cv: View?, parent: ViewGroup): View {
                         val tv = (cv as? TextView) ?: TextView(this@MainActivity).apply {
                             gravity = Gravity.CENTER; setTextColor(Color.WHITE); textSize = 16f
-                            setPadding(0, dp(14), 0, dp(14)); isFocusable = true
+                            setPadding(0, dp(14), 0, dp(14))
+                            isFocusable = false; isClickable = false
                             background = GradientDrawable().apply {
                                 setColor(Color.parseColor("#2a2a3a")); cornerRadius = dp(8).toFloat()
-                            }
-                            setOnFocusChangeListener { v, has ->
-                                (v.background as GradientDrawable).setColor(
-                                    Color.parseColor(if (has) "#ff5a3c" else "#2a2a3a"))
                             }
                         }
                         tv.text = part.episodes[p]; return tv
@@ -247,7 +278,7 @@ class MainActivity : Activity() {
                 setOnItemClickListener { _, _, pos, _ -> playEpisode(partIndex, pos, 0) }
             }
             detailPanel.addView(epGrid, LinearLayout.LayoutParams(-1, 0, 1f))
-            epGrid.requestFocus()
+            epGrid.post { epGrid.requestFocus(); if (part.episodes.isNotEmpty()) epGrid.setSelection(0) }
         }
         status.text = "返回键回列表"
     }
@@ -268,25 +299,25 @@ class MainActivity : Activity() {
     override fun onBackPressed() {
         if (detailPanel.visibility == View.VISIBLE) {
             detailPanel.visibility = View.GONE; grid.visibility = View.VISIBLE
-            status.text = ""; grid.requestFocus()
+            status.text = ""; grid.post { grid.requestFocus(); grid.setSelection(selectedPos) }
         } else super.onBackPressed()
     }
 
-    inner class PosterAdapter(private val items: List<Item>) : BaseAdapter() {
+    inner class PosterAdapter(private val items: MutableList<Item>) : BaseAdapter() {
+        fun setItems(newItems: List<Item>) { items.clear(); items.addAll(newItems); notifyDataSetChanged() }
+        fun addItems(newItems: List<Item>) { items.addAll(newItems); notifyDataSetChanged() }
         override fun getCount() = items.size
         override fun getItem(p: Int) = items[p]
         override fun getItemId(p: Int) = p.toLong()
         override fun getView(p: Int, cv: View?, parent: ViewGroup): View {
             val item = items[p]
             val box = (cv as? LinearLayout) ?: LinearLayout(this@MainActivity).apply {
-                orientation = LinearLayout.VERTICAL; isFocusable = true
+                orientation = LinearLayout.VERTICAL
+                isFocusable = false; isClickable = false
+                descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
                 setPadding(dp(6), dp(6), dp(6), dp(6))
                 background = GradientDrawable().apply {
                     setColor(Color.TRANSPARENT); cornerRadius = dp(10).toFloat()
-                }
-                setOnFocusChangeListener { v, has ->
-                    (v.background as GradientDrawable).setColor(
-                        Color.parseColor(if (has) "#ff5a3c" else "#00000000"))
                 }
                 addView(ImageView(this@MainActivity).apply {
                     scaleType = ImageView.ScaleType.CENTER_CROP

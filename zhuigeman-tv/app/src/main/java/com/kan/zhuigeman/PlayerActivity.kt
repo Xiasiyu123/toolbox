@@ -9,6 +9,7 @@ import android.os.Looper
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
+import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.TextView
 import androidx.media3.common.MediaItem
@@ -45,6 +46,8 @@ class PlayerActivity : Activity() {
 
         val root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
         val playerView = PlayerView(this).apply {
+            // 控制器按钮不抢遥控器焦点，左右/OK 由 Activity 统一处理
+            isFocusable = false; descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
             useController = true; controllerShowTimeoutMs = 4000
             layoutParams = FrameLayout.LayoutParams(-1, -1)
         }
