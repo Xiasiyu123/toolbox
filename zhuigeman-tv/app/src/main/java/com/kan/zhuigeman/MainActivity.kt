@@ -16,7 +16,9 @@ import java.util.concurrent.Executors
 
 class MainActivity : Activity() {
     private val pool = Executors.newFixedThreadPool(4)
-    private val imgCache = mutableMapOf<String, Bitmap>()
+    private val imgCache = object : LinkedHashMap<String, Bitmap>(64, 0.75f, true) {
+        override fun removeEldestEntry(e: MutableMap.MutableEntry<String, Bitmap>) = size > 60
+    }
     private lateinit var topBar: LinearLayout
     private lateinit var grid: GridView
     private lateinit var status: TextView
@@ -306,7 +308,14 @@ class MainActivity : Activity() {
             if (cached != null) img.setImageBitmap(cached)
             else if (item.pic.startsWith("http")) pool.execute {
                 try {
-                    val bmp = BitmapFactory.decodeStream(URL(item.pic).openStream())
+                    // 低配电视（3GB 运存）海报降采样到约 300px 宽，防爆内存
+                    val bytes = URL(item.pic).openStream().readBytes()
+                    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+                    var sample = 1
+                    while (bounds.outWidth / (sample * 2) >= 300) sample *= 2
+                    val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size,
+                        BitmapFactory.Options().apply { inSampleSize = sample })
                     if (bmp != null) { imgCache[item.pic] = bmp
                         runOnUiThread { if (img.tag == item.pic) img.setImageBitmap(bmp) } }
                 } catch (e: Exception) { /* 海报失败留空 */ }
