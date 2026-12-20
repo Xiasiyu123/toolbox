@@ -596,10 +596,14 @@ _app_text = _app_path.read_text(encoding="utf-8")
 if "CodaPlayIntent" not in _app_text:
     _app_text += '''
 
-public struct CodaPlayIntent: AppIntent {
+@available(iOS 17.0, *)
+public struct CodaPlayIntent: AudioPlaybackIntent {
     public static var title: LocalizedStringResource = "打开并播放 Coda"
     public static var isDiscoverable: Bool = true
-    public static var openAppWhenRun: Bool = true
+    // 重签后 bundle id 变化, openAppWhenRun=true 前台打开会报
+    // The request to open ... failed。AudioPlaybackIntent 在主进程
+    // 后台执行并允许起音频, 不依赖打开 App。
+    public static var openAppWhenRun: Bool = false
     public init() {}
     public func perform() async throws -> some IntentResult {
         await CodaPlaybackBridge.play()
@@ -611,13 +615,14 @@ public struct CodaPlayIntent: AppIntent {
     print("patched CodaIOSApp.swift (App Intent)")
 
 
-# 10) 修复连接 CarPlay 后进度条卡在前几秒不走:
-# 根源: 歌词/封面刷新把缓存的 info 字典整包推给系统, 里面
-# ElapsedPlaybackTime 是切歌时那一刻的旧值(前几秒), 系统按
-# elapsed+rate 外推, 每推一次进度就被拉回旧值; CarPlay 歌词刷新
-# 频繁, 于是进度条一直卡在开头。改法: 所有推送走统一入口,
-# 推送前用 livePlaybackTime 刷新 elapsed/rate 并同步锚点;
-# CarPlay 连接时强制全量刷新一次(原来只刷歌词, 标题没变就早退)。
+# 10) 彻底修 CarPlay 进度条卡前几秒/不显示播放时间:
+# 根源: 歌词/封面/时长刷新把缓存 info 整包推给系统, Elapsed 是
+# 切歌时旧值, 系统按 elapsed+rate 外推, 每推一次进度被拉回开头;
+# updateMetadata 默认 elapsed=0 也会重置。成熟写法: 推送时三件套
+# duration/elapsed/rate 齐全且为当前值。改法: 所有推送走统一入口
+# pushNowPlayingInfo(), 推送前用 livePlaybackTime 刷新三件套;
+# 播放中每秒 tick 一次(CarPlay 车机不靠系统外推时也能走);
+# CarPlay 连接时强制全量刷新。
 edit("Sources/Coda/Core/Player/NowPlayingManager.swift", [
     ("""        CarPlayConnector.shared.$isConnected
             .removeDuplicates()
@@ -631,12 +636,94 @@ edit("Sources/Coda/Core/Player/NowPlayingManager.swift", [
             .sink { [weak self] connected in
                 guard let self else { return }
                 if connected, let player = self.player {
-                    // 连接 CarPlay 后强制推一次最新 elapsed/rate,
-                    // 否则车机进度条停在连接前那一刻不走。
                     self.forceRefresh(player: player)
                 }
                 self.refreshBluetoothLyricsState(immediate: true)
             }"""),
+])
+
+_np_path = root / "Sources/Coda/Core/Player/NowPlayingManager.swift"
+_np = _np_path.read_text(encoding="utf-8")
+# updateMetadata: 同曲刷新时钟, 切歌用传入 elapsed(防旧曲时间串入)
+_old = """        lastElapsedPushUptime = ProcessInfo.processInfo.systemUptime
+        lastElapsedPushValue = safeElapsed
+        lastElapsedPushRate = rate
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+        MPNowPlayingInfoCenter.default().playbackState = rate > 0 ? .playing : .paused"""
+assert _old in _np, "updateMetadata 推送锚点没找到"
+_np = _np.replace(_old, "        pushNowPlayingInfo(refreshClock: sameTrack)", 1)
+# updateElapsed: 尊重传入 elapsed/rate(seek 目标), 只补 duration
+_old = """        info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = elapsed
+        info[MPNowPlayingInfoPropertyPlaybackRate] = rate
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+        MPNowPlayingInfoCenter.default().playbackState = rate > 0 ? .playing : .paused"""
+assert _old in _np, "updateElapsed 推送锚点没找到"
+_np = _np.replace(_old, """        info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = elapsed
+        info[MPNowPlayingInfoPropertyPlaybackRate] = rate
+        pushNowPlayingInfo(refreshClock: false)""", 1)
+# 其余歌词/封面/动画封面/时长推送: 一律走统一入口刷新时钟
+_np = _np.replace("MPNowPlayingInfoCenter.default().nowPlayingInfo = self.info",
+                  "self.pushNowPlayingInfo()")
+_np = _np.replace("MPNowPlayingInfoCenter.default().nowPlayingInfo = info",
+                  "pushNowPlayingInfo()")
+_np_path.write_text(_np, encoding="utf-8")
+print("patched NowPlayingManager.swift (统一推送入口)")
+
+edit("Sources/Coda/Core/Player/NowPlayingManager.swift", [
+    ("    private var lastElapsedPushRate: Double = -1",
+     "    private var lastElapsedPushRate: Double = -1\n    private var progressTickTask: Task<Void, Never>?"),
+    ("""        liveLyricBoundaryTask?.cancel()
+        liveLyricBoundaryTask = nil
+        artworkTask?.cancel()""",
+     """        progressTickTask?.cancel()
+        progressTickTask = nil
+        liveLyricBoundaryTask?.cancel()
+        liveLyricBoundaryTask = nil
+        artworkTask?.cancel()"""),
+    ("    func forceRefresh(player: PlayerService) {",
+     '''    /// 统一推送入口: 推送前把 duration/elapsed/rate 刷成当前值,
+    /// 歌词/封面刷新不得用旧 elapsed 覆盖进度。播放中每秒 tick。
+    func pushNowPlayingInfo(refreshClock: Bool = true) {
+        guard !info.isEmpty else { return }
+        if let player {
+            let dur: TimeInterval = player.duration > 0 ? player.duration
+                : (info[MPMediaItemPropertyPlaybackDuration] as? TimeInterval ?? 0)
+            if dur > 0 { info[MPMediaItemPropertyPlaybackDuration] = dur }
+            if refreshClock {
+                let elapsed: TimeInterval = player.livePlaybackTime
+                if elapsed.isFinite && elapsed >= 0 {
+                    info[MPNowPlayingInfoPropertyElapsedPlaybackTime] =
+                        dur > 0 ? min(elapsed, dur) : elapsed
+                }
+                info[MPNowPlayingInfoPropertyPlaybackRate] = player.isPlaying
+                    ? Double(AudioStudioManager.shared.tuning.effectivePlaybackRate) : 0.0
+            }
+        }
+        info[MPNowPlayingInfoPropertyDefaultPlaybackRate] = 1.0
+        info.removeValue(forKey: MPNowPlayingInfoPropertyIsLiveStream)
+        let rate: Double = info[MPNowPlayingInfoPropertyPlaybackRate] as? Double ?? 0
+        lastElapsedPushUptime = ProcessInfo.processInfo.systemUptime
+        lastElapsedPushValue = info[MPNowPlayingInfoPropertyElapsedPlaybackTime] as? TimeInterval ?? 0
+        lastElapsedPushRate = rate
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+        MPNowPlayingInfoCenter.default().playbackState = rate > 0 ? .playing : .paused
+        if rate > 0 { startProgressTicker() }
+    }
+
+    private func startProgressTicker() {
+        guard progressTickTask == nil else { return }
+        progressTickTask = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(1))
+                guard let self, let player = self.player,
+                      player.isPlaying, !self.info.isEmpty else { break }
+                self.pushNowPlayingInfo()
+            }
+            self?.progressTickTask = nil
+        }
+    }
+
+    func forceRefresh(player: PlayerService) {'''),
 ])
 
 print("Coda 更新通道补丁完成")
