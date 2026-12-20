@@ -33,12 +33,12 @@ object Api {
         c.connectTimeout = 12000; c.readTimeout = 12000
         c.setRequestProperty("User-Agent", UA)
         c.setRequestProperty("Referer", referer)
-        extra.forEach { (k, v) -> c.setRequestProperty(k, v) }
         if (post != null) {
             c.requestMethod = "POST"; c.doOutput = true
             c.setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
-            c.outputStream.use { it.write(post.toByteArray()) }
         }
+        extra.forEach { (k, v) -> c.setRequestProperty(k, v) }
+        if (post != null) c.outputStream.use { it.write(post.toByteArray()) }
         val text = c.inputStream.bufferedReader().readText()
         c.disconnect()
         return text
@@ -99,16 +99,268 @@ object Api {
     }
 
     var appContext: android.content.Context? = null
+
+    /** 自定义源优先（设置页）：plugin=插件/自定义源优先，platform=原平台优先 */
+    @Volatile var customFirst = false
+
+    fun cookieOf(provider: String): String =
+        appContext?.let { try { Accounts.cookie(it, provider) } catch (e: Exception) { "" } } ?: ""
+
+    private fun cookieValue(cookie: String, name: String): String =
+        Regex("(?:^|;\\s*)" + Regex.escape(name) + "=([^;]*)").find(cookie)?.groupValues?.get(1) ?: ""
+
     fun search(keyword: String): List<Song> {
         val pluginSongs = appContext?.let { try { Plugins.search(it, keyword) } catch (e: Exception) { emptyList() } } ?: emptyList()
-        val order = if (preferred == "netease") listOf("netease", "kuwo") else listOf("kuwo", "netease")
-        for (src in order) {
+        // 已登录平台按登录态参与搜索；首选源排最前，其余平台结果合并
+        val loggedIn = listOf("netease", "qq", "qishui", "spotify")
+            .filter { cookieOf(it).isNotEmpty() }
+        val base = mutableListOf<String>()
+        base.add(if (preferred == "netease") "netease" else "kuwo")
+        loggedIn.forEach { if (it !in base) base.add(it) }
+        listOf("kuwo", "netease").forEach { if (it !in base) base.add(it) }
+        val merged = mutableListOf<Song>()
+        val seen = mutableSetOf<String>()
+        for (src in base) {
             try {
-                val list = if (src == "kuwo") searchKuwo(keyword) else searchNetease(keyword)
-                if (list.isNotEmpty()) return pluginSongs + list
+                val list = when (src) {
+                    "kuwo" -> searchKuwo(keyword)
+                    "netease" -> searchNetease(keyword)
+                    "qq" -> searchQQ(keyword)
+                    "qishui" -> searchQishui(keyword)
+                    "spotify" -> searchSpotify(keyword)
+                    else -> emptyList()
+                }
+                list.forEach { s -> if (seen.add(s.source + ":" + s.id)) merged.add(s) }
+                if (merged.size >= 40) break
             } catch (e: Exception) { }
         }
-        return pluginSongs
+        return if (customFirst) pluginSongs + merged else merged + pluginSongs
+    }
+
+    // ---------- QQ 音乐（登录 Cookie 走 vkey 取播放链接，成熟开源写法） ----------
+    private fun qqMusicu(body: JSONObject): JSONObject {
+        val cookie = cookieOf("qq")
+        val text = http("https://u.y.qq.com/cgi-bin/musicu.fcg", "https://y.qq.com/",
+            post = body.toString(), extra = mapOf(
+                "Cookie" to cookie, "Content-Type" to "application/json"))
+        return JSONObject(text)
+    }
+
+    private fun searchQQ(keyword: String): List<Song> {
+        val body = JSONObject()
+            .put("comm", JSONObject().put("ct", 24).put("cv", 0))
+            .put("req_0", JSONObject()
+                .put("module", "music.search.SearchCgiService")
+                .put("method", "DoSearchForQQMusicDesktop")
+                .put("param", JSONObject().put("query", keyword).put("page_num", 1)
+                    .put("num_per_page", 30).put("search_type", 0)))
+        val list = qqMusicu(body).optJSONObject("req_0")?.optJSONObject("data")
+            ?.optJSONObject("body")?.optJSONObject("song")?.optJSONArray("list") ?: JSONArray()
+        val out = mutableListOf<Song>()
+        for (i in 0 until list.length()) {
+            val o = list.optJSONObject(i) ?: continue
+            val mid = o.optString("mid").ifEmpty { o.optString("songmid") }
+            if (mid.isEmpty()) continue
+            val singers = o.optJSONArray("singer")
+            val artist = if (singers != null && singers.length() > 0)
+                (0 until singers.length()).joinToString("/") { singers.optJSONObject(it)?.optString("name") ?: "" } else ""
+            val album = o.optJSONObject("album")
+            val albumMid = album?.optString("mid") ?: ""
+            val cover = if (albumMid.isNotEmpty())
+                "https://y.gtimg.cn/music/photo_new/T002R300x300M000$albumMid.jpg" else ""
+            // extra 存 media_mid，取 vkey 时拼文件名用
+            val mediaMid = o.optJSONObject("file")?.optString("media_mid") ?: mid
+            out.add(Song(mid, o.optString("name").ifEmpty { o.optString("title") }, artist,
+                album?.optString("name") ?: "", cover, "qq", mediaMid))
+        }
+        return out
+    }
+
+    private fun playQQ(song: Song): String {
+        val cookie = cookieOf("qq")
+        val uin = cookieValue(cookie, "uin").ifEmpty { cookieValue(cookie, "wxuin") }
+            .removePrefix("o").ifEmpty { "0" }
+        val mediaMid = song.extra.ifEmpty { song.id }
+        val prefixes = if (quality == "128kmp3") listOf("M500" to ".mp3", "C400" to ".m4a")
+            else listOf("M800" to ".mp3", "M500" to ".mp3", "C400" to ".m4a")
+        for ((prefix, ext) in prefixes) {
+            try {
+                val filename = "$prefix$mediaMid$ext"
+                val body = JSONObject()
+                    .put("comm", JSONObject().put("uin", uin).put("format", "json")
+                        .put("ct", 24).put("cv", 0))
+                    .put("req_0", JSONObject()
+                        .put("module", "vkey.GetVkeyServer").put("method", "CgiGetVkey")
+                        .put("param", JSONObject()
+                            .put("guid", "10000").put("songmid", JSONArray().put(song.id))
+                            .put("filename", JSONArray().put(filename))
+                            .put("songtype", JSONArray().put(0))
+                            .put("uin", uin).put("loginflag", 1).put("platform", "20")))
+                val data = qqMusicu(body).optJSONObject("req_0")?.optJSONObject("data")
+                val info = data?.optJSONArray("midurlinfo")?.optJSONObject(0)
+                val purl = info?.optString("purl") ?: ""
+                if (purl.isNotEmpty()) {
+                    val sip = data?.optJSONArray("sip")?.optString(0) ?: "https://ws.stream.qqmusic.qq.com/"
+                    return if (purl.startsWith("http")) purl else sip + purl
+                }
+            } catch (e: Exception) { }
+        }
+        throw Exception("QQ 音乐拿不到播放链接（可能需会员或登录失效）")
+    }
+
+    private fun lyricsQQ(song: Song): List<Pair<Long, String>> {
+        val cookie = cookieOf("qq")
+        val text = http(
+            "https://c.y.qq.com/lyric/fcgi-bin/fcg_query_lyric_new.fcg?songmid=${song.id}&format=json&nobase64=1&g_tk=5381",
+            "https://y.qq.com/", extra = mapOf("Cookie" to cookie))
+        val lrc = JSONObject(text).optString("lyric")
+        return parseLrc(lrc)
+    }
+
+    // ---------- Spotify（sp_dc 换 token 搜索；完整播放需官方 SDK，预览/跨源兜底） ----------
+    @Volatile private var spotifyToken = ""
+    @Volatile private var spotifyTokenAt = 0L
+    private fun spotifyAccessToken(): String {
+        if (spotifyToken.isNotEmpty() && System.currentTimeMillis() - spotifyTokenAt < 20 * 60 * 1000)
+            return spotifyToken
+        val cookie = cookieOf("spotify")
+        if (cookie.isEmpty()) throw Exception("Spotify 未登录")
+        val text = http(
+            "https://open.spotify.com/get_access_token?reason=transport&productType=web_player",
+            "https://open.spotify.com/", extra = mapOf("Cookie" to cookie))
+        spotifyToken = JSONObject(text).optString("accessToken")
+        if (spotifyToken.isEmpty()) throw Exception("Spotify 登录失效")
+        spotifyTokenAt = System.currentTimeMillis()
+        return spotifyToken
+    }
+
+    private fun searchSpotify(keyword: String): List<Song> {
+        val token = spotifyAccessToken()
+        val text = http(
+            "https://api.spotify.com/v1/search?type=track&limit=30&q=${enc(keyword)}",
+            "https://open.spotify.com/",
+            extra = mapOf("Authorization" to "Bearer $token"))
+        val items = JSONObject(text).optJSONObject("tracks")?.optJSONArray("items") ?: JSONArray()
+        val out = mutableListOf<Song>()
+        for (i in 0 until items.length()) {
+            val o = items.optJSONObject(i) ?: continue
+            val artists = o.optJSONArray("artists")
+            val artist = if (artists != null && artists.length() > 0)
+                (0 until artists.length()).joinToString("/") { artists.optJSONObject(it)?.optString("name") ?: "" } else ""
+            val album = o.optJSONObject("album")
+            val images = album?.optJSONArray("images")
+            val cover = if (images != null && images.length() > 0)
+                images.optJSONObject(0)?.optString("url") ?: "" else ""
+            out.add(Song(o.optString("id"), o.optString("name"), artist,
+                album?.optString("name") ?: "", cover, "spotify",
+                o.optString("preview_url")))
+        }
+        return out
+    }
+
+    // ---------- 汽水音乐（PC 接口，带登录 Cookie；失败由跨源兜底） ----------
+    private fun searchQishui(keyword: String): List<Song> {
+        val cookie = cookieOf("qishui")
+        val urls = listOf(
+            "https://qishui.douyin.com/luna/pc/search/track?aid=386088&keyword=${enc(keyword)}&cursor=0&count=30",
+            "https://api.qishui.com/luna/pc/search/track?aid=386088&keyword=${enc(keyword)}&cursor=0&count=30")
+        var lastErr: Exception? = null
+        for (url in urls) {
+            try {
+                val text = http(url, "https://qishui.douyin.com/",
+                    extra = mapOf("Cookie" to cookie))
+                val root = JSONObject(text)
+                val tracks = findTrackArray(root)
+                if (tracks != null && tracks.length() > 0) {
+                    val out = mutableListOf<Song>()
+                    for (i in 0 until tracks.length()) {
+                        val o = tracks.optJSONObject(i) ?: continue
+                        val track = o.optJSONObject("track") ?: o
+                        val id = track.optString("id").ifEmpty { track.optString("track_id") }
+                        if (id.isEmpty()) continue
+                        val artists = track.optJSONArray("artists")
+                        val artist = if (artists != null && artists.length() > 0)
+                            (0 until artists.length()).joinToString("/") {
+                                artists.optJSONObject(it)?.optString("name") ?: "" } else ""
+                        val album = track.optJSONObject("album")
+                        val cover = album?.optJSONObject("cover")?.optString("url") ?: ""
+                        out.add(Song(id, track.optString("name"), artist,
+                            album?.optString("name") ?: "", cover, "qishui"))
+                    }
+                    if (out.isNotEmpty()) return out
+                }
+            } catch (e: Exception) { lastErr = e }
+        }
+        throw lastErr ?: Exception("汽水搜索为空")
+    }
+
+    private fun findTrackArray(o: JSONObject): JSONArray? {
+        for (key in listOf("tracks", "list", "items", "result", "data")) {
+            val v = o.opt(key)
+            if (v is JSONArray && v.length() > 0) return v
+            if (v is JSONObject) findTrackArray(v)?.let { return it }
+        }
+        return null
+    }
+
+    /** 登录后拉资料：昵称/头像/会员状态（尽力，失败保留原值） */
+    fun fetchProfile(account: PlatformAccount): PlatformAccount {
+        val cookie = account.cookie
+        try {
+            when (account.provider) {
+                "netease" -> {
+                    val text = http("https://music.163.com/api/nuser/account/get",
+                        "https://music.163.com", extra = mapOf("Cookie" to cookie))
+                    val root = JSONObject(text)
+                    val profile = root.optJSONObject("profile")
+                    if (profile != null) {
+                        account.userID = profile.optLong("userId").toString()
+                        account.nickname = profile.optString("nickname").ifEmpty { account.nickname }
+                        account.avatarURL = profile.optString("avatarUrl")
+                        account.membership = when (profile.optInt("vipType")) {
+                            11 -> "黑胶SVIP"; 10 -> "黑胶VIP"; else -> "非会员" }
+                    }
+                }
+                "qq" -> {
+                    val uin = cookieValue(cookie, "uin").removePrefix("o")
+                        .ifEmpty { cookieValue(cookie, "wxuin") }
+                    if (uin.isNotEmpty()) account.userID = uin
+                    val text = http(
+                        "https://c.y.qq.com/rsc/fcgi-bin/fcg_get_profile_homepage.fcg?format=json&inCharset=utf8&outCharset=utf-8&notice=0&platform=yqq.json&needNewCode=0&cid=205360838&ct=20&userid=${account.userID}&reqfrom=1",
+                        "https://y.qq.com/", extra = mapOf("Cookie" to cookie))
+                    val data = JSONObject(text).optJSONObject("data")
+                    val creator = data?.optJSONObject("creator")
+                    if (creator != null) {
+                        account.nickname = creator.optString("nick").ifEmpty { account.nickname }
+                        account.avatarURL = creator.optString("headpic")
+                    }
+                    val vip = data?.optJSONObject("mymusic") != null
+                    if (account.membership == "会员状态未知")
+                        account.membership = if (vip) "绿钻" else "非会员"
+                }
+                "spotify" -> {
+                    val token = spotifyAccessToken()
+                    val text = http("https://api.spotify.com/v1/me", "https://open.spotify.com/",
+                        extra = mapOf("Authorization" to "Bearer $token"))
+                    val me = JSONObject(text)
+                    account.userID = me.optString("id").ifEmpty { account.userID }
+                    account.nickname = me.optString("display_name").ifEmpty { account.nickname }
+                    val images = me.optJSONArray("images")
+                    if (images != null && images.length() > 0)
+                        account.avatarURL = images.optJSONObject(0)?.optString("url") ?: ""
+                    account.membership = when (me.optString("product")) {
+                        "premium" -> "Premium"; "free" -> "非会员"; else -> "会员状态未知" }
+                }
+                "qishui" -> {
+                    val uid = cookieValue(cookie, "uid_tt").ifEmpty { cookieValue(cookie, "sessionid") }
+                    if (uid.isNotEmpty() && account.userID.isEmpty()) account.userID = uid.take(24)
+                }
+            }
+        } catch (e: Exception) { }
+        if (account.userID.isEmpty())
+            account.userID = (account.provider + System.currentTimeMillis() % 100000000).toString()
+        if (account.nickname.isEmpty()) account.nickname = Platforms.name(account.provider) + "账号"
+        return account
     }
 
     private fun searchKuwo(keyword: String): List<Song> {
@@ -118,7 +370,8 @@ object Api {
 
     private fun searchNetease(keyword: String): List<Song> {
         val text = http("https://music.163.com/api/cloudsearch/pc", "https://music.163.com",
-            post = "s=${enc(keyword)}&type=1&offset=0&limit=30")
+            post = "s=${enc(keyword)}&type=1&offset=0&limit=30",
+            extra = mapOf("Cookie" to cookieOf("netease")))
         val songs = JSONObject(text).optJSONObject("result")?.optJSONArray("songs") ?: return emptyList()
         val out = mutableListOf<Song>()
         for (i in 0 until songs.length()) {
@@ -178,19 +431,45 @@ object Api {
             try { return Plugins.playUrl(ctx, song) } catch (e: Exception) { }
         }
         try { return playUrlDirect(song) } catch (e: Exception) { }
-        // 跨源兜底：去另一源搜同名同歌手
+        // 跨源兜底：去其他源搜同名同歌手（酷我/网易云/QQ 依次）
         val kw = song.name + " " + song.artist.substringBefore("/")
-        val candidates = try {
-            if (song.source == "netease") searchKuwo(kw) else searchNetease(kw)
-        } catch (e: Exception) { emptyList() }
-        for (c in candidates.take(3)) {
-            try { return playUrlDirect(c) } catch (e: Exception) { }
+        for (src in listOf("kuwo", "netease", "qq")) {
+            if (src == song.source) continue
+            val candidates = try {
+                when (src) {
+                    "kuwo" -> searchKuwo(kw)
+                    "netease" -> searchNetease(kw)
+                    else -> searchQQ(kw)
+                }
+            } catch (e: Exception) { emptyList() }
+            for (c in candidates.take(3)) {
+                try { return playUrlDirect(c) } catch (e: Exception) { }
+            }
         }
         throw Exception("拿不到播放链接，可能为付费歌曲")
     }
 
     private fun playUrlDirect(song: Song): String {
+        if (song.source == "qq") return playQQ(song)
+        if (song.source == "spotify") {
+            // Spotify 完整播放需官方 SDK/Premium；有预览链接先播预览，否则跨源兜底
+            if (song.extra.startsWith("http")) return song.extra
+            throw Exception("Spotify 无预览链接，跨源播放")
+        }
+        if (song.source == "qishui") throw Exception("汽水直链需 App 签名，跨源播放")
         if (song.source == "netease") {
+            // 登录态走官方播放接口（会员歌按账号权益），失败再走外链
+            val cookie = cookieOf("netease")
+            if (cookie.isNotEmpty()) {
+                try {
+                    val br = if (quality == "128kmp3") 128000 else 320000
+                    val text = http(
+                        "https://music.163.com/api/song/enhance/player/url?ids=[${song.id}]&br=$br",
+                        "https://music.163.com", extra = mapOf("Cookie" to cookie))
+                    val url = JSONObject(text).optJSONArray("data")?.optJSONObject(0)?.optString("url") ?: ""
+                    if (url.startsWith("http")) return url
+                } catch (e: Exception) { }
+            }
             val url = "https://music.163.com/song/media/outer/url?id=${song.id}.mp3"
             // 外链对付费/下架歌会跳 404 页，先验再播
             val c = URL(url).openConnection() as HttpURLConnection
@@ -223,13 +502,16 @@ object Api {
     /** 返回 (时间毫秒, 歌词行) 列表 */
     fun lyrics(song: Song): List<Pair<Long, String>> {
         try {
-            if (song.source == "netease") {
+            if (song.source == "qq") {
+                val parsed = lyricsQQ(song)
+                if (parsed.isNotEmpty()) return parsed
+            } else if (song.source == "netease") {
                 val text = http("https://music.163.com/api/song/lyric?id=${song.id}&lv=1&kv=1&tv=-1",
-                    "https://music.163.com")
+                    "https://music.163.com", extra = mapOf("Cookie" to cookieOf("netease")))
                 val lrc = JSONObject(text).optJSONObject("lrc")?.optString("lyric") ?: ""
                 val parsed = parseLrc(lrc)
                 if (parsed.isNotEmpty()) return parsed
-            } else {
+            } else if (song.source == "kuwo") {
                 val text = http("https://www.kuwo.cn/newh5/singles/songinfoandlrc?musicId=${song.id}&httpsStatus=1",
                     "https://www.kuwo.cn/")
                 val arr = JSONObject(text).optJSONObject("data")?.optJSONArray("lrclist") ?: JSONArray()

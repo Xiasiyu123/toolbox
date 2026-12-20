@@ -35,6 +35,14 @@ object Store {
     fun dark(c: Context) = prefs(c).getBoolean("dark", false)
     fun setDark(c: Context, v: Boolean) = prefs(c).edit().putBoolean("dark", v).apply()
 
+    // 通用设置（设置页各开关/选项，仿 iOS 分区）
+    fun bool(c: Context, key: String, def: Boolean = false) = prefs(c).getBoolean("set.$key", def)
+    fun setBool(c: Context, key: String, v: Boolean) = prefs(c).edit().putBoolean("set.$key", v).apply()
+    fun str(c: Context, key: String, def: String = "") = prefs(c).getString("set.$key", def) ?: def
+    fun setStr(c: Context, key: String, v: String) = prefs(c).edit().putString("set.$key", v).apply()
+    fun int(c: Context, key: String, def: Int = 0) = prefs(c).getInt("set.$key", def)
+    fun setInt(c: Context, key: String, v: Int) = prefs(c).edit().putInt("set.$key", v).apply()
+
     fun history(c: Context) = load(c, "history")
     fun addHistory(c: Context, s: Song) {
         val list = history(c)

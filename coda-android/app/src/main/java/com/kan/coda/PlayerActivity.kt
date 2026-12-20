@@ -167,7 +167,7 @@ class PlayerActivity : Activity() {
                         lyricViews = emptyList()
                     } else {
                         lyricViews = l.map { (_, line) ->
-                            Ui.text(this, line, 16f, Ui.SUB).apply {
+                            Ui.text(this, line, Store.int(this, "lyricSize", 16).toFloat(), Ui.SUB).apply {
                                 gravity = Gravity.CENTER; maxLines = 2
                                 setPadding(0, Ui.dp(this@PlayerActivity, 7), 0, Ui.dp(this@PlayerActivity, 7))
                             }.also { lyricBox.addView(it) }
@@ -188,10 +188,10 @@ class PlayerActivity : Activity() {
         if (lyrics.isNotEmpty()) {
             var idx = lyrics.indexOfLast { it.first <= pos }
             if (idx != currentLine && idx >= 0) {
-                lyricViews.getOrNull(currentLine)?.apply { setTextColor(Ui.SUB); textSize = 16f }
+                lyricViews.getOrNull(currentLine)?.apply { setTextColor(Ui.SUB); textSize = Store.int(this@PlayerActivity, "lyricSize", 16).toFloat() }
                 currentLine = idx
                 lyricViews.getOrNull(idx)?.let { v ->
-                    v.setTextColor(Ui.TEXT); v.textSize = 18f
+                    v.setTextColor(Ui.TEXT); v.textSize = Store.int(this@PlayerActivity, "lyricSize", 16) + 2f
                     v.setTypeface(v.typeface, android.graphics.Typeface.BOLD)
                     lyricScroll.smoothScrollTo(0, (v.top - lyricScroll.height / 3).coerceAtLeast(0))
                 }

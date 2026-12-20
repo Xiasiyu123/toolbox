@@ -1,6 +1,7 @@
 package com.kan.coda
 
 import android.content.Intent
+import android.media.audiofx.Equalizer
 import android.net.Uri
 import android.os.Bundle
 import androidx.media3.common.AudioAttributes
@@ -30,6 +31,8 @@ object Queue {
  */
 class PlaybackService : MediaSessionService() {
     private var session: MediaSession? = null
+    private var equalizer: Equalizer? = null
+    private val fadeHandler = android.os.Handler(android.os.Looper.getMainLooper())
     private lateinit var player: ExoPlayer
 
     companion object {
@@ -46,6 +49,8 @@ class PlaybackService : MediaSessionService() {
             .setHandleAudioBecomingNoisy(true)
             .setWakeMode(C.WAKE_MODE_NETWORK)
             .build()
+        applyEq()
+        startAutoMixMonitor()
         player.addListener(object : Player.Listener {
             override fun onPlaybackStateChanged(state: Int) {
                 if (state == Player.STATE_ENDED) playAt(Queue.index + 1)
@@ -79,7 +84,10 @@ class PlaybackService : MediaSessionService() {
         Store.addHistory(this, song)
         Thread {
             try {
-                val url = Api.playUrl(song)
+                val cached = java.io.File(java.io.File(cacheDir, "music"),
+                    "${song.source}-${song.id}.mp3")
+                val url = if (cached.exists() && cached.length() > 100_000)
+                    Uri.fromFile(cached).toString() else Api.playUrl(song)
                 runOnMain {
                     val item = MediaItem.Builder()
                         .setUri(url)
@@ -92,12 +100,92 @@ class PlaybackService : MediaSessionService() {
                         .build()
                     player.setMediaItem(item)
                     player.prepare()
-                    player.play()
+                    if (Store.bool(this, "automix")) {
+                        player.volume = 0f
+                        player.play()
+                        fadeVolume(0f, 1f, Store.int(this, "automixSec", 3) * 1000L)
+                    } else {
+                        player.volume = 1f
+                        player.play()
+                    }
+                    precacheNext(i)
                 }
             } catch (e: Exception) {
                 // 拿不到链接自动下一首，避免卡死
                 runOnMain { playAt(i + 1) }
             }
+        }.start()
+    }
+
+    /** AutoMix：接近曲尾淡出，下一首淡入（设置页开关/时长） */
+    private fun fadeVolume(from: Float, to: Float, durationMs: Long) {
+        val steps = 20
+        for (step in 1..steps) {
+            fadeHandler.postDelayed({
+                player.volume = from + (to - from) * step / steps
+            }, durationMs * step / steps)
+        }
+    }
+
+    private fun startAutoMixMonitor() {
+        fadeHandler.post(object : Runnable {
+            override fun run() {
+                try {
+                    if (Store.bool(this@PlaybackService, "automix") && player.isPlaying &&
+                        player.duration > 0) {
+                        val remain = player.duration - player.currentPosition
+                        val fadeMs = Store.int(this@PlaybackService, "automixSec", 3) * 1000L
+                        if (remain in 1..fadeMs && player.volume > 0.05f)
+                            player.volume = (remain.toFloat() / fadeMs).coerceIn(0f, 1f)
+                    }
+                } catch (e: Exception) { }
+                fadeHandler.postDelayed(this, 500)
+            }
+        })
+    }
+
+    /** 专业音效：系统均衡器预设 + K 歌人声减弱（中频压低） */
+    private fun applyEq() {
+        try {
+            equalizer?.release()
+            if (!Store.bool(this, "eq", true)) return
+            val eq = Equalizer(0, player.audioSessionId)
+            eq.enabled = true
+            val preset = Store.str(this, "eqPreset", "流行")
+            val karaoke = Store.bool(this, "karaoke")
+            val bands = eq.numberOfBands.toInt()
+            for (b in 0 until bands) {
+                val freq = eq.getCenterFreq(b.toShort()) / 1000 // Hz
+                var level = when (preset) {
+                    "低音增强" -> if (freq < 250) 600 else 0
+                    "摇滚" -> if (freq < 250 || freq > 6000) 400 else -200
+                    "古典" -> if (freq > 6000) 300 else 0
+                    "人声" -> if (freq in 500..4000) 500 else -200
+                    "平直" -> 0
+                    else -> if (freq < 250 || freq > 6000) 300 else 100 // 流行
+                }
+                if (karaoke && freq in 300..3400) level -= 900
+                val range = eq.bandLevelRange
+                eq.setBandLevel(b.toShort(),
+                    level.coerceIn(range[0].toInt(), range[1].toInt()).toShort())
+            }
+            equalizer = eq
+        } catch (e: Exception) { }
+    }
+
+    /** 预缓存下一首到 cache/music（设置页开关） */
+    private fun precacheNext(i: Int) {
+        if (!Store.bool(this, "precache", true)) return
+        val next = Queue.songs.getOrNull(i + 1) ?: return
+        Thread {
+            try {
+                val dir = java.io.File(cacheDir, "music"); dir.mkdirs()
+                val out = java.io.File(dir, "${next.source}-${next.id}.mp3")
+                if (out.exists() && out.length() > 100_000) return@Thread
+                val url = Api.playUrl(next)
+                java.net.URL(url).openStream().use { input ->
+                    out.outputStream().use { input.copyTo(it) } }
+            } catch (e: Exception) { }
         }.start()
     }
 
@@ -111,6 +199,7 @@ class PlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        equalizer?.release()
         session?.run { player.release(); release() }
         session = null
         super.onDestroy()

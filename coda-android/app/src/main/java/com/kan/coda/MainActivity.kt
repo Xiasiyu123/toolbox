@@ -36,6 +36,7 @@ class MainActivity : Activity() {
         Api.appContext = applicationContext
         Api.preferred = Store.source(this)
         Api.quality = Store.quality(this)
+        Api.customFirst = Store.bool(this, "customFirst")
         if (android.os.Build.VERSION.SDK_INT >= 33)
             requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 1)
 
@@ -133,6 +134,7 @@ class MainActivity : Activity() {
         }
         switchTab("home", tabs)
         connectController()
+        if (Store.bool(this, "autoUpdate", true)) Updater.check(this, silent = true)
     }
 
     private fun switchTab(key: String, tabs: LinearLayout) {
@@ -158,7 +160,8 @@ class MainActivity : Activity() {
             titleView.text = "最近播放"; showSongs(Store.history(this), "还没有播放记录") })
         listBox.addView(settingRow("插件", "${Plugins.list(this).size} 个 ›") {
             titleView.text = "插件"; showPlugins() })
-        listBox.addView(settingRow("设置", "›") { titleView.text = "设置"; showSettings() })
+        listBox.addView(settingRow("设置", "›") {
+            startActivity(Intent(this, SettingsActivity::class.java)) })
     }
 
     // ---------- 插件页（兼容 iOS .codaplugin） ----------
