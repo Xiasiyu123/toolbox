@@ -1,7 +1,10 @@
 package com.kan.zhuigeman
 
 import android.app.Activity
+import android.content.Context
 import android.graphics.Color
+import android.os.PowerManager
+import android.view.WindowManager
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Bundle
@@ -40,6 +43,29 @@ class PlayerActivity : Activity() {
     private var pendingSeekMs = 0L   // 本集待定位位置（续播/跳片头取大者）
     private var seekApplied = false
     private var outroFired = false
+    private var wakeLock: PowerManager.WakeLock? = null
+
+    // 播放中不息屏：FLAG_KEEP_SCREEN_ON 为主，WakeLock 兜底（部分电视固件只认后者）；
+    // 缓冲中也保持（playWhenReady 为 true），暂停/播完/退出释放，恢复系统息屏
+    private fun updateKeepScreenOn() {
+        val exo = player
+        val active = exo != null && exo.playWhenReady &&
+            exo.playbackState != Player.STATE_IDLE && exo.playbackState != Player.STATE_ENDED
+        if (active) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            if (wakeLock == null) {
+                val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+                @Suppress("DEPRECATION")
+                wakeLock = pm.newWakeLock(
+                    PowerManager.SCREEN_BRIGHT_WAKE_LOCK or PowerManager.ON_AFTER_RELEASE,
+                    "zhuigeman:player").apply { setReferenceCounted(false) }
+            }
+            if (wakeLock?.isHeld != true) wakeLock?.acquire(4 * 60 * 60 * 1000L)
+        } else {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            if (wakeLock?.isHeld == true) wakeLock?.release()
+        }
+    }
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
 
@@ -84,12 +110,15 @@ class PlayerActivity : Activity() {
         val exo = ExoPlayer.Builder(this).build()
         player = exo; playerView.player = exo
         exo.addListener(object : Player.Listener {
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) =
+                updateKeepScreenOn()
             override fun onPlayerError(error: PlaybackException) {
                 if (urlIndex + 1 < urls.size) {
                     urlIndex++; showTip("换线路重试…"); startUrl(urls[urlIndex], exo.currentPosition)
                 } else showTip("播放失败：${error.errorCodeName}，返回换一集或线路")
             }
             override fun onPlaybackStateChanged(state: Int) {
+                updateKeepScreenOn()
                 if (state == Player.STATE_READY && !seekApplied) {
                     seekApplied = true
                     val dur = exo.duration
@@ -263,10 +292,12 @@ class PlayerActivity : Activity() {
         return super.onKeyDown(keyCode, event)
     }
 
-    override fun onPause() { super.onPause(); saveProgress(commit = true); player?.pause() }
+    override fun onPause() {
+        super.onPause(); saveProgress(commit = true); player?.pause(); updateKeepScreenOn()
+    }
     override fun onDestroy() {
         handler.removeCallbacks(tick); saveProgress(commit = true)
-        player?.release(); player = null
+        player?.release(); player = null; updateKeepScreenOn(); wakeLock = null
         super.onDestroy()
     }
 }

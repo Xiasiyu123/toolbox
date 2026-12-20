@@ -75,6 +75,7 @@ class MainActivity : Activity() {
         }
         root.addView(detailPanel, LinearLayout.LayoutParams(-1, 0, 1f))
         setContentView(root)
+        Updater.checkOnLaunch(this)
 
         grid.setOnItemClickListener { _, _, pos, _ -> currentItems.getOrNull(pos)?.let { openDetail(it) } }
         grid.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
