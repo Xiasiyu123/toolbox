@@ -115,7 +115,7 @@ class SettingsActivity : Activity() {
     }
 
     // ---------- 主设置页 ----------
-    private fun showMain() {
+    private fun showMain(): Unit {
         page = { showMain() }
         box.removeAllViews()
         // 账号管理
@@ -261,7 +261,7 @@ class SettingsActivity : Activity() {
     }
 
     // ---------- 子页面 ----------
-    private fun subPage(title: String, build: (LinearLayout) -> Unit) {
+    private fun subPage(title: String, build: (LinearLayout) -> Unit): Unit {
         page = { subPage(title, build) }
         box.removeAllViews()
         box.addView(row("‹", "返回设置", last = true) { showMain() })
@@ -269,7 +269,7 @@ class SettingsActivity : Activity() {
         build(box)
     }
 
-    private fun showDisplay() = subPage("通用、底栏与显示") { b ->
+    private fun showDisplay(): Unit = subPage("通用、底栏与显示") { b ->
         val c = card()
         c.addView(toggleRow("🌙", "深色模式", "darkMode", Store.dark(this)) {
             Store.setDark(this, it); recreate() })
@@ -281,7 +281,7 @@ class SettingsActivity : Activity() {
         b.addView(c)
     }
 
-    private fun showLyrics() = subPage("歌词舞台、字体与分享") { b ->
+    private fun showLyrics(): Unit = subPage("歌词舞台、字体与分享") { b ->
         val c = card()
         c.addView(toggleRow("🎤", "歌词舞台（Folia）", "lyricsStage", true))
         c.addView(toggleRow("📝", "显示歌词", "lyricsShow", Store.lyricsOn(this)) {
@@ -297,7 +297,7 @@ class SettingsActivity : Activity() {
             setPadding(Ui.dp(this@SettingsActivity, 4), Ui.dp(this@SettingsActivity, 12), 0, 0) })
     }
 
-    private fun showAutoMix() = subPage("歌曲过渡（无间隙 / AutoMix）") { b ->
+    private fun showAutoMix(): Unit = subPage("歌曲过渡（无间隙 / AutoMix）") { b ->
         val c = card()
         c.addView(toggleRow("〰", "AutoMix 淡入淡出", "automix", false))
         c.addView(row("⏱", "过渡时长", "${Store.int(this, "automixSec", 3)} 秒", last = true) {
@@ -310,7 +310,7 @@ class SettingsActivity : Activity() {
             setPadding(Ui.dp(this@SettingsActivity, 4), Ui.dp(this@SettingsActivity, 12), 0, 0) })
     }
 
-    private fun showEq() = subPage("专业音效、AI 分轨与 K 歌") { b ->
+    private fun showEq(): Unit = subPage("专业音效、AI 分轨与 K 歌") { b ->
         val c = card()
         c.addView(toggleRow("🎚", "均衡器音效", "eq", true))
         c.addView(row("🎧", "音效预设", Store.str(this, "eqPreset", "流行")) {
@@ -323,7 +323,7 @@ class SettingsActivity : Activity() {
             setPadding(Ui.dp(this@SettingsActivity, 4), Ui.dp(this@SettingsActivity, 12), 0, 0) })
     }
 
-    private fun showPlaylists() = subPage("本地歌单、融合与聚合漫游") { b ->
+    private fun showPlaylists(): Unit = subPage("本地歌单、融合与聚合漫游") { b ->
         val fav = Store.favorites(this); val his = Store.history(this)
         val merged = (fav + his).distinctBy { it.source + ":" + it.id }
         val c = card()
@@ -340,7 +340,7 @@ class SettingsActivity : Activity() {
         b.addView(c)
     }
 
-    private fun showCar() = subPage("蓝牙分级、CarPlay 与锁屏") { b ->
+    private fun showCar(): Unit = subPage("蓝牙分级、CarPlay 与锁屏") { b ->
         val c = card()
         c.addView(row("🚗", "车载模式", Store.str(this, "carMode", "仅车载蓝牙")) {
             choose("车载模式", listOf("仅车载蓝牙", "全部蓝牙", "关闭"),
@@ -354,7 +354,7 @@ class SettingsActivity : Activity() {
             setPadding(Ui.dp(this@SettingsActivity, 4), Ui.dp(this@SettingsActivity, 12), 0, 0) })
     }
 
-    private fun showSourcePriority() = subPage("自定义源与原平台优先") { b ->
+    private fun showSourcePriority(): Unit = subPage("自定义源与原平台优先") { b ->
         val c = card()
         c.addView(row("📡", "搜索/播放优先", if (Store.bool(this, "customFirst")) "自定义源优先" else "原平台优先") {
             choose("自定义源与原平台优先", listOf("原平台优先", "自定义源优先"),
@@ -378,7 +378,7 @@ class SettingsActivity : Activity() {
             setPadding(Ui.dp(this@SettingsActivity, 4), Ui.dp(this@SettingsActivity, 12), 0, 0) })
     }
 
-    private fun showPlugins() = subPage("插件") { b ->
+    private fun showPlugins(): Unit = subPage("插件") { b ->
         val plugins = Plugins.list(this)
         if (plugins.isEmpty())
             b.addView(Ui.text(this, "还没有插件。导入 iOS 版同款 .codaplugin 即可，插件参与搜索与播放。",
@@ -409,7 +409,7 @@ class SettingsActivity : Activity() {
         b.addView(c)
     }
 
-    private fun showStorage() = subPage("存储、下载与预缓存") { b ->
+    private fun showStorage(): Unit = subPage("存储、下载与预缓存") { b ->
         val cache = File(cacheDir, "music")
         val sizeMb = dirSize(cache) / 1024.0 / 1024.0
         val c = card()
