@@ -683,21 +683,50 @@ edit("Sources/Coda/Core/Player/NowPlayingManager.swift", [
     ("    func forceRefresh(player: PlayerService) {",
      '''    /// 统一推送入口: 推送前把 duration/elapsed/rate 刷成当前值,
     /// 歌词/封面刷新不得用旧 elapsed 覆盖进度。播放中每秒 tick。
+    nonisolated static func codaClockText(_ seconds: TimeInterval) -> String {
+        let total = max(0, Int(seconds.rounded()))
+        if total >= 3600 {
+            return String(format: "%d:%02d:%02d", total / 3600, (total % 3600) / 60, total % 60)
+        }
+        return String(format: "%d:%02d", total / 60, total % 60)
+    }
+
     func pushNowPlayingInfo(refreshClock: Bool = true) {
         guard !info.isEmpty else { return }
+        var clockDuration: TimeInterval =
+            info[MPMediaItemPropertyPlaybackDuration] as? TimeInterval ?? 0
+        var clockElapsed: TimeInterval =
+            info[MPNowPlayingInfoPropertyElapsedPlaybackTime] as? TimeInterval ?? 0
         if let player {
-            let dur: TimeInterval = player.duration > 0 ? player.duration
-                : (info[MPMediaItemPropertyPlaybackDuration] as? TimeInterval ?? 0)
+            let dur: TimeInterval = player.duration > 0 ? player.duration : clockDuration
             if dur > 0 { info[MPMediaItemPropertyPlaybackDuration] = dur }
+            clockDuration = dur
             if refreshClock {
                 let elapsed: TimeInterval = player.livePlaybackTime
                 if elapsed.isFinite && elapsed >= 0 {
-                    info[MPNowPlayingInfoPropertyElapsedPlaybackTime] =
-                        dur > 0 ? min(elapsed, dur) : elapsed
+                    clockElapsed = dur > 0 ? min(elapsed, dur) : elapsed
+                    info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = clockElapsed
                 }
                 info[MPNowPlayingInfoPropertyPlaybackRate] = player.isPlaying
                     ? Double(AudioStudioManager.shared.tuning.effectivePlaybackRate) : 0.0
             }
+        }
+        // CarPlay 仪表盘卡片系统不显示播放时间数字(Kan 实机确认),
+        // 把时间拼进下行「歌名 - 歌手 · 1:23/4:05」, 每秒 tick 更新;
+        // 非 CarPlay 时去掉后缀, 锁屏保持干净。先剥旧后缀防叠加。
+        if var artist = info[MPMediaItemPropertyArtist] as? String {
+            if let range = artist.range(of: " · ", options: .backwards) {
+                let suffix = artist[range.upperBound...]
+                if suffix.contains("/") && suffix.contains(":") {
+                    artist = String(artist[..<range.lowerBound])
+                }
+            }
+            #if os(iOS)
+            if CarPlayConnector.shared.isConnected && clockDuration > 0 {
+                artist += " · \(Self.codaClockText(clockElapsed))/\(Self.codaClockText(clockDuration))"
+            }
+            #endif
+            info[MPMediaItemPropertyArtist] = artist
         }
         info[MPNowPlayingInfoPropertyDefaultPlaybackRate] = 1.0
         info.removeValue(forKey: MPNowPlayingInfoPropertyIsLiveStream)
@@ -724,6 +753,41 @@ edit("Sources/Coda/Core/Player/NowPlayingManager.swift", [
     }
 
     func forceRefresh(player: PlayerService) {'''),
+])
+
+# 11) CarPlay 歌词/歌名互换(Kan 2026-12-20): 上面大字当前歌词行,
+# 下面小字歌名-歌手。原版已有 .title 模式(title=歌词,
+# artist=歌名-歌手), 只是车机走设置里的 .artist 模式; CarPlay
+# 连接时强制 .title, 蓝牙/锁屏保持原设置。两处 display 调用都改。
+_np = _np_path.read_text(encoding="utf-8")
+_old = "            carBluetoothMode: settings.carBluetoothLyricsMode,"
+assert _np.count(_old) == 2, f"carBluetoothMode 锚点数量 {_np.count(_old)} != 2"
+_np = _np.replace(_old, "            carBluetoothMode: isCarPlay ? .title : settings.carBluetoothLyricsMode,")
+_np_path.write_text(_np, encoding="utf-8")
+print("patched NowPlayingManager.swift (CarPlay 歌词大字)")
+
+# 12) 微信发语音断触: 中断期间禁止抢回音频会话。
+# 根源嫌疑: 原版 interruption began 后(智能共存开时)启动
+# OtherAppFinishWatcher, 每 0.9s 查 isOtherAudioPlaying; 微信录音
+# 是输入, 该值可能为 false, 约 3 秒后误判"其他 App 已结束",
+# reclaim 时 setActive(true)+.playback 无 mix, 直接打断微信录音。
+# 成熟处理(Apple 文档): began 只暂停不抢回, ended 按
+# shouldResume 恢复。改: 不再启动 watcher; reclaim 入口加
+# 中断进行中直接返回的保险(secondary hint 路径也挡住)。
+edit("Sources/Coda/Core/Player/PlayerService.swift", [
+    ("""                if SettingsManager.shared.mixWithOtherApps {
+                    startOtherAppFinishWatcher()
+                }""",
+     """                // 中断期间不启动"其他 App 结束监听": 微信录音时
+                // isOtherAudioPlaying 可能为 false, watcher 会误判
+                // 结束并抢回会话打断录音(发语音断触)。等 ended
+                // 通知按 shouldResume 恢复。"""),
+    ("""    private func reclaimNowPlayingAfterOtherAppFinished(resumePlayback: Bool) {
+        ensureAudioSessionActiveForPlayback()""",
+     """    private func reclaimNowPlayingAfterOtherAppFinished(resumePlayback: Bool) {
+        // 中断进行中绝不抢回会话(会打断微信录音/通话)。
+        guard interruptionBeganAt == nil else { return }
+        ensureAudioSessionActiveForPlayback()"""),
 ])
 
 print("Coda 更新通道补丁完成")
