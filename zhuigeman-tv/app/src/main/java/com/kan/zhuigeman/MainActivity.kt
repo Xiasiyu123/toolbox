@@ -60,8 +60,8 @@ class MainActivity : Activity() {
             // 否则焦点进格子后 OK 点击被格子吞掉、列表也不跟随滚动（实机点不动根源）
             isFocusable = true; isFocusableInTouchMode = true
             descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
-            itemsCanFocus = false
-            drawSelectorOnTop = true
+            
+            setDrawSelectorOnTop(true)
             selector = GradientDrawable().apply {
                 setColor(Color.parseColor("#33ff5a3c"))
                 setStroke(dp(4), Color.parseColor("#ff5a3c")); cornerRadius = dp(10).toFloat()
@@ -254,7 +254,7 @@ class MainActivity : Activity() {
                 numColumns = 8; horizontalSpacing = dp(10); verticalSpacing = dp(10)
                 isFocusable = true; isFocusableInTouchMode = true
                 descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
-                itemsCanFocus = false; drawSelectorOnTop = true
+                ; setDrawSelectorOnTop(true)
                 selector = GradientDrawable().apply {
                     setColor(Color.parseColor("#33ff5a3c"))
                     setStroke(dp(4), Color.parseColor("#ff5a3c")); cornerRadius = dp(8).toFloat()
