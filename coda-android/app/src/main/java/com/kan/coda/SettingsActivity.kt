@@ -316,7 +316,14 @@ class SettingsActivity : Activity() {
         c.addView(row("🎧", "音效预设", Store.str(this, "eqPreset", "流行")) {
             choose("音效预设", listOf("流行", "摇滚", "古典", "低音增强", "人声", "平直"),
                 Store.str(this, "eqPreset", "流行")) { Store.setStr(this, "eqPreset", it) } })
-        c.addView(toggleRow("🎤", "K 歌模式（人声减弱）", "karaoke", false, last = true))
+        c.addView(toggleRow("🎤", "K 歌模式（人声减弱）", "karaoke", false) { Queue.eqDirty = true })
+        c.addView(toggleRow("🔊", "低音增强", "bass", false) { Queue.eqDirty = true })
+        c.addView(toggleRow("🌀", "环绕音效", "virtualizer", false) { Queue.eqDirty = true })
+        c.addView(toggleRow("📢", "响度增强", "loudness", false) { Queue.eqDirty = true })
+        c.addView(row("⏩", "播放速度", "${Store.int(this, "speedPct", 100)}%", last = true) {
+            choose("播放速度", listOf("75", "90", "100", "110", "125", "150"),
+                Store.int(this, "speedPct", 100).toString()) {
+                Store.setInt(this, "speedPct", it.toInt()); Queue.eqDirty = true } })
         b.addView(c)
         b.addView(Ui.text(this, "AI 分轨需云端模型，安卓版暂以均衡器+人声减弱代替，如实标注。",
             13f, Ui.SUB).apply { maxLines = 2

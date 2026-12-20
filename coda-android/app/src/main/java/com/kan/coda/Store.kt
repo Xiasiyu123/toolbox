@@ -43,6 +43,9 @@ object Store {
     fun int(c: Context, key: String, def: Int = 0) = prefs(c).getInt("set.$key", def)
     fun setInt(c: Context, key: String, v: Int) = prefs(c).edit().putInt("set.$key", v).apply()
 
+    fun cachedSongs(c: Context, key: String) = try { load(c, "cache.$key") } catch (e: Exception) { emptyList() }
+    fun cacheSongs(c: Context, key: String, list: List<Song>) = save(c, "cache.$key", list.take(60))
+
     fun history(c: Context) = load(c, "history")
     fun addHistory(c: Context, s: Song) {
         val list = history(c)

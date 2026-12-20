@@ -87,7 +87,7 @@ class PlayerActivity : Activity() {
 
         seek = SeekBar(this).apply { max = 1000 }
         root.addView(seek)
-        timeLabel = Ui.text(this, "0:00 / 0:00", 13f, Ui.SUB).apply { gravity = Gravity.CENTER }
+        timeLabel = Ui.text(this, "0:00 / 0:00", 13f, Ui.SUB).apply { gravity = Gravity.CENTER; maxLines = 2 }
         root.addView(timeLabel)
 
         val controls = Ui.row(this).apply { gravity = Gravity.CENTER
@@ -183,7 +183,8 @@ class PlayerActivity : Activity() {
         val pos = c.currentPosition.coerceAtLeast(0)
         val dur = c.duration.coerceAtLeast(0)
         if (!seeking && dur > 0) seek.progress = (pos * 1000 / dur).toInt()
-        timeLabel.text = "${Ui.fmt(pos)} / ${Ui.fmt(dur)}"
+        timeLabel.text = "${Ui.fmt(pos)} / ${Ui.fmt(dur)}" +
+            if (Queue.status.isNotEmpty()) "\n" + Queue.status else ""
         playBtn.text = if (c.isPlaying) "⏸" else "▶"
         if (lyrics.isNotEmpty()) {
             var idx = lyrics.indexOfLast { it.first <= pos }

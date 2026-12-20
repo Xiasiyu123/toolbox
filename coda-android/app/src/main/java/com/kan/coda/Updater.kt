@@ -19,7 +19,7 @@ import kotlin.concurrent.thread
  * 有新版弹窗带更新说明，点下载 APK 并调起安装。
  */
 object Updater {
-    const val CURRENT_VERSION = "1.3.0"
+    const val CURRENT_VERSION = "1.4.0"
     private val main = Handler(Looper.getMainLooper())
 
     private val notesUrls = listOf(

@@ -82,14 +82,37 @@ object Ui {
     private val cache = LruCache<String, Bitmap>(60)
     private val main = Handler(Looper.getMainLooper())
 
-    fun loadCover(iv: ImageView, url: String) {
+    fun loadCover(iv: ImageView, rawUrl: String) {
+        val url = Api.coverUrl(rawUrl)
         iv.setImageDrawable(null)
         if (url.isEmpty()) return
         cache.get(url)?.let { iv.setImageBitmap(it); return }
         iv.tag = url
         thread {
             try {
-                val bmp = URL(url).openStream().use { BitmapFactory.decodeStream(it) } ?: return@thread
+                // 磁盘缓存 + 带请求头（封面 CDN 防盗链）+ 降采样，滑动不卡
+                val dir = java.io.File(iv.context.cacheDir, "covers").apply { mkdirs() }
+                val file = java.io.File(dir, url.hashCode().toString() + ".img")
+                val bytes = if (file.exists() && file.length() > 1000) file.readBytes() else {
+                    val c = URL(url).openConnection() as java.net.HttpURLConnection
+                    c.connectTimeout = 8000; c.readTimeout = 8000
+                    c.setRequestProperty("User-Agent",
+                        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120.0 Safari/537.36")
+                    c.setRequestProperty("Referer", when {
+                        url.contains("126.net") -> "https://music.163.com"
+                        url.contains("gtimg") || url.contains("qq.com") -> "https://y.qq.com/"
+                        else -> "https://www.kuwo.cn/" })
+                    val b = c.inputStream.use { it.readBytes() }
+                    c.disconnect()
+                    try { file.writeBytes(b) } catch (e: Exception) { }
+                    b
+                }
+                val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+                var sample = 1
+                while (opts.outWidth / sample > 600 || opts.outHeight / sample > 600) sample *= 2
+                val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size,
+                    BitmapFactory.Options().apply { inSampleSize = sample }) ?: return@thread
                 cache.put(url, bmp)
                 main.post { if (iv.tag == url) iv.setImageBitmap(bmp) }
             } catch (e: Exception) { }

@@ -10,6 +10,12 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import android.media.audiofx.BassBoost
+import android.media.audiofx.LoudnessEnhancer
+import android.media.audiofx.Virtualizer
 import androidx.media3.session.CommandButton
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
@@ -22,6 +28,9 @@ import com.google.common.util.concurrent.ListenableFuture
 object Queue {
     @Volatile var songs: List<Song> = emptyList()
     @Volatile var index: Int = -1
+    /** 播放状态/错误提示，界面轮询显示，不再静默失败 */
+    @Volatile var status: String = ""
+    @Volatile var eqDirty: Boolean = false
     val current: Song? get() = songs.getOrNull(index)
 }
 
@@ -32,6 +41,12 @@ object Queue {
 class PlaybackService : MediaSessionService() {
     private var session: MediaSession? = null
     private var equalizer: Equalizer? = null
+    private var bassBoost: BassBoost? = null
+    private var virtualizer: Virtualizer? = null
+    private var loudness: LoudnessEnhancer? = null
+    private var consecutiveFails = 0
+    private var retriedKey = ""
+
     private val fadeHandler = android.os.Handler(android.os.Looper.getMainLooper())
     private lateinit var player: ExoPlayer
 
@@ -42,7 +57,14 @@ class PlaybackService : MediaSessionService() {
 
     override fun onCreate() {
         super.onCreate()
+        val httpFactory = DefaultHttpDataSource.Factory()
+            .setUserAgent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36")
+            .setDefaultRequestProperties(mapOf("Referer" to "https://www.kuwo.cn/"))
+            .setAllowCrossProtocolRedirects(true)
+            .setConnectTimeoutMs(10000).setReadTimeoutMs(15000)
         player = ExoPlayer.Builder(this)
+            .setMediaSourceFactory(DefaultMediaSourceFactory(
+                DefaultDataSource.Factory(this, httpFactory)))
             .setAudioAttributes(
                 AudioAttributes.Builder().setUsage(C.USAGE_MEDIA)
                     .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(), true)
@@ -54,6 +76,22 @@ class PlaybackService : MediaSessionService() {
         player.addListener(object : Player.Listener {
             override fun onPlaybackStateChanged(state: Int) {
                 if (state == Player.STATE_ENDED) playAt(Queue.index + 1)
+                if (state == Player.STATE_READY) { consecutiveFails = 0; Queue.status = "" }
+                if (state == Player.STATE_BUFFERING && Queue.status.isEmpty()) Queue.status = "缓冲中…"
+            }
+            override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+                val song = Queue.current
+                val key = if (song == null) "" else song.source + ":" + song.id
+                if (song != null && retriedKey != key) {
+                    retriedKey = key
+                    Queue.status = "播放出错，换源重试…"
+                    playAt(Queue.index, forceCross = true)
+                } else {
+                    Queue.status = "播放失败：${error.errorCodeName}，自动下一首"
+                    consecutiveFails++
+                    if (consecutiveFails < 3) fadeHandler.postDelayed({ playAt(Queue.index + 1) }, 1200)
+                    else Queue.status = "连续播放失败，请检查网络或换一首"
+                }
             }
         })
         session = MediaSession.Builder(this, player)
@@ -78,16 +116,21 @@ class PlaybackService : MediaSessionService() {
             .build()
     }
 
-    fun playAt(i: Int) {
+    fun playAt(i: Int, forceCross: Boolean = false) {
         val song = Queue.songs.getOrNull(i) ?: return
         Queue.index = i
+        Queue.status = "加载中…"
+        if (Queue.eqDirty) { Queue.eqDirty = false; applyEq() }
         Store.addHistory(this, song)
         Thread {
             try {
                 val cached = java.io.File(java.io.File(cacheDir, "music"),
                     "${song.source}-${song.id}.mp3")
-                val url = if (cached.exists() && cached.length() > 100_000)
-                    Uri.fromFile(cached).toString() else Api.playUrl(song)
+                val url = if (!forceCross && cached.exists() && cached.length() > 100_000)
+                    Uri.fromFile(cached).toString()
+                    else if (forceCross) Api.playUrl(Song(song.id, song.name, song.artist,
+                        song.album, song.cover, "cross:" + song.source, song.extra))
+                    else Api.playUrl(song)
                 runOnMain {
                     val item = MediaItem.Builder()
                         .setUri(url)
@@ -111,8 +154,13 @@ class PlaybackService : MediaSessionService() {
                     precacheNext(i)
                 }
             } catch (e: Exception) {
-                // 拿不到链接自动下一首，避免卡死
-                runOnMain { playAt(i + 1) }
+                // 明确报错给界面，不再静默跳歌；连续失败 3 首停下
+                runOnMain {
+                    Queue.status = e.message ?: "播放失败"
+                    consecutiveFails++
+                    if (consecutiveFails < 3)
+                        fadeHandler.postDelayed({ playAt(i + 1) }, 1800)
+                }
             }
         }.start()
     }
@@ -147,7 +195,7 @@ class PlaybackService : MediaSessionService() {
     /** 专业音效：系统均衡器预设 + K 歌人声减弱（中频压低） */
     private fun applyEq() {
         try {
-            equalizer?.release()
+            equalizer?.release(); bassBoost?.release(); virtualizer?.release(); loudness?.release()
             if (!Store.bool(this, "eq", true)) return
             val eq = Equalizer(0, player.audioSessionId)
             eq.enabled = true
@@ -170,6 +218,26 @@ class PlaybackService : MediaSessionService() {
                     level.coerceIn(range[0].toInt(), range[1].toInt()).toShort())
             }
             equalizer = eq
+        } catch (e: Exception) { }
+        // 低音增强 / 环绕 / 响度（真实系统音频效果）
+        try {
+            bassBoost?.release(); virtualizer?.release(); loudness?.release()
+            if (Store.bool(this, "bass")) {
+                bassBoost = BassBoost(0, player.audioSessionId).apply {
+                    enabled = true; setStrength(700) }
+            }
+            if (Store.bool(this, "virtualizer")) {
+                virtualizer = Virtualizer(0, player.audioSessionId).apply {
+                    enabled = true; setStrength(600) }
+            }
+            if (Store.bool(this, "loudness")) {
+                loudness = LoudnessEnhancer(player.audioSessionId).apply {
+                    enabled = true; setTargetGain(600) }
+            }
+        } catch (e: Exception) { }
+        try {
+            val speed = Store.int(this, "speedPct", 100) / 100f
+            player.setPlaybackSpeed(speed.coerceIn(0.5f, 2f))
         } catch (e: Exception) { }
     }
 

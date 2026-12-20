@@ -30,21 +30,52 @@ object Api {
     private fun http(url: String, referer: String, post: String? = null,
                      extra: Map<String, String> = emptyMap()): String {
         val c = URL(url).openConnection() as HttpURLConnection
-        c.connectTimeout = 12000; c.readTimeout = 12000
+        c.connectTimeout = 9000; c.readTimeout = 9000
         c.setRequestProperty("User-Agent", UA)
         c.setRequestProperty("Referer", referer)
+        c.setRequestProperty("Accept", "application/json,text/plain,*/*")
         if (post != null) {
             c.requestMethod = "POST"; c.doOutput = true
             c.setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
         }
         extra.forEach { (k, v) -> c.setRequestProperty(k, v) }
         if (post != null) c.outputStream.use { it.write(post.toByteArray()) }
-        val text = c.inputStream.bufferedReader().readText()
+        val code = c.responseCode
+        val stream = if (code in 200..399) c.inputStream else c.errorStream
+        val text = stream?.bufferedReader()?.readText() ?: ""
         c.disconnect()
+        if (code !in 200..399) throw Exception("接口 HTTP $code")
         return text
     }
 
     private fun enc(s: String) = URLEncoder.encode(s, "UTF-8")
+
+    fun coverUrl(u: String): String {
+        var s = u.trim()
+        if (s.startsWith("//")) s = "https:" + s
+        if (s.startsWith("http://")) s = "https://" + s.removePrefix("http://")
+        return s
+    }
+
+    /** 校验播放链接真能播：Range 请求首字节，拦 403/404/HTML 错误页 */
+    fun probeUrl(url: String): Boolean {
+        if (!url.startsWith("http")) return false
+        return try {
+            val c = URL(url).openConnection() as HttpURLConnection
+            c.connectTimeout = 8000; c.readTimeout = 8000
+            c.setRequestProperty("User-Agent", UA)
+            c.setRequestProperty("Referer", when {
+                url.contains("kuwo") || url.contains("sycdn") -> "https://www.kuwo.cn/"
+                url.contains("126.net") || url.contains("163.com") -> "https://music.163.com"
+                url.contains("qq.com") || url.contains("gtimg") -> "https://y.qq.com/"
+                else -> "https://www.kuwo.cn/" })
+            c.setRequestProperty("Range", "bytes=0-1023")
+            val code = c.responseCode
+            val type = (c.contentType ?: "").lowercase()
+            c.disconnect()
+            (code == 200 || code == 206) && !type.contains("text/html") && !type.contains("application/json")
+        } catch (e: Exception) { false }
+    }
 
     // 酷我需要 kw_token cookie + csrf 头。首页已不下发 kw_token，
     // 改从搜索页/榜单页响应 Cookie 取（成熟写法），并保留全部 Cookie。
@@ -93,7 +124,8 @@ object Api {
             val rid = o.optString("rid").ifEmpty { o.optString("musicrid").removePrefix("MUSIC_") }
             if (rid.isEmpty()) continue
             out.add(Song(rid, o.optString("name"), o.optString("artist"),
-                o.optString("album"), o.optString("pic").ifEmpty { o.optString("albumpic") }, "kuwo"))
+                o.optString("album"), coverUrl(o.optString("pic").ifEmpty {
+                    o.optString("albumpic").ifEmpty { o.optString("pic120") } }), "kuwo"))
         }
         return out
     }
@@ -118,22 +150,26 @@ object Api {
         base.add(if (preferred == "netease") "netease" else "kuwo")
         loggedIn.forEach { if (it !in base) base.add(it) }
         listOf("kuwo", "netease").forEach { if (it !in base) base.add(it) }
+        // 多源并行搜索，页面加载更快
+        val pool = java.util.concurrent.Executors.newFixedThreadPool(base.size.coerceAtLeast(1))
+        val futures = base.map { src -> pool.submit<List<Song>> {
+            try { when (src) {
+                "kuwo" -> searchKuwo(keyword)
+                "netease" -> searchNetease(keyword)
+                "qq" -> searchQQ(keyword)
+                "qishui" -> searchQishui(keyword)
+                "spotify" -> searchSpotify(keyword)
+                else -> emptyList()
+            } } catch (e: Exception) { emptyList() }
+        } }
         val merged = mutableListOf<Song>()
         val seen = mutableSetOf<String>()
-        for (src in base) {
-            try {
-                val list = when (src) {
-                    "kuwo" -> searchKuwo(keyword)
-                    "netease" -> searchNetease(keyword)
-                    "qq" -> searchQQ(keyword)
-                    "qishui" -> searchQishui(keyword)
-                    "spotify" -> searchSpotify(keyword)
-                    else -> emptyList()
-                }
-                list.forEach { s -> if (seen.add(s.source + ":" + s.id)) merged.add(s) }
-                if (merged.size >= 40) break
-            } catch (e: Exception) { }
+        futures.forEach { f ->
+            try { f.get(12, java.util.concurrent.TimeUnit.SECONDS)
+                .forEach { s -> if (seen.add(s.source + ":" + s.id)) merged.add(s) } }
+            catch (e: Exception) { }
         }
+        pool.shutdownNow()
         return if (customFirst) pluginSongs + merged else merged + pluginSongs
     }
 
@@ -381,23 +417,100 @@ object Api {
                 (0 until ars.length()).joinToString("/") { ars.optJSONObject(it)?.optString("name") ?: "" } else ""
             val al = o.optJSONObject("al")
             out.add(Song(o.optLong("id").toString(), o.optString("name"), artist,
-                al?.optString("name") ?: "", al?.optString("picUrl") ?: "", "netease"))
+                al?.optString("name") ?: "",
+                coverUrl(al?.optString("picUrl") ?: "").let { if (it.isEmpty()) it else it + "?param=300y300" },
+                "netease"))
         }
         return out
     }
 
     /** 榜单：酷我 bangId / 网易云歌单 id 对照，首选源失败自动切另一源 */
     private val neteaseCharts = mapOf(93 to 19723756L, 16 to 3778678L, 17 to 3779629L, 158 to 2884035L)
+    private val chartCache = java.util.concurrent.ConcurrentHashMap<Int, Pair<Long, List<Song>>>()
     fun chart(bangId: Int): List<Song> {
-        val order = if (preferred == "netease") listOf("netease", "kuwo") else listOf("kuwo", "netease")
+        chartCache[bangId]?.let { if (System.currentTimeMillis() - it.first < 10 * 60 * 1000) return it.second }
+        val order = if (preferred == "netease") listOf("netease", "kuwo", "qq") else listOf("kuwo", "netease", "qq")
         var lastErr: Exception? = null
         for (src in order) {
             try {
-                val list = if (src == "kuwo") chartKuwo(bangId) else chartNetease(bangId)
-                if (list.isNotEmpty()) return list
+                val list = when (src) { "kuwo" -> chartKuwo(bangId); "qq" -> chartQQ(bangId); else -> chartNetease(bangId) }
+                if (list.isNotEmpty()) { chartCache[bangId] = System.currentTimeMillis() to list; return list }
             } catch (e: Exception) { lastErr = e }
         }
         throw lastErr ?: Exception("榜单为空")
+    }
+
+    /** QQ 音乐榜单（toplist，免登录可取） */
+    private fun chartQQ(bangId: Int): List<Song> {
+        val topId = when (bangId) { 93 -> 4; 16 -> 26; 17 -> 27; else -> 26 }
+        val body = JSONObject()
+            .put("comm", JSONObject().put("ct", 24).put("cv", 0))
+            .put("req_0", JSONObject().put("module", "musicToplist.ToplistInfoServer")
+                .put("method", "GetDetail")
+                .put("param", JSONObject().put("topid", topId).put("offset", 0).put("num", 50)))
+        val list = qqMusicu(body).optJSONObject("req_0")?.optJSONObject("data")
+            ?.optJSONArray("songInfoList") ?: JSONArray()
+        val out = mutableListOf<Song>()
+        for (i in 0 until list.length()) {
+            val o = list.optJSONObject(i) ?: continue
+            val mid = o.optString("mid"); if (mid.isEmpty()) continue
+            val singers = o.optJSONArray("singer")
+            val artist = if (singers != null && singers.length() > 0)
+                (0 until singers.length()).joinToString("/") { singers.optJSONObject(it)?.optString("name") ?: "" } else ""
+            val album = o.optJSONObject("album"); val albumMid = album?.optString("mid") ?: ""
+            out.add(Song(mid, o.optString("name"), artist, album?.optString("name") ?: "",
+                if (albumMid.isNotEmpty()) "https://y.gtimg.cn/music/photo_new/T002R300x300M000$albumMid.jpg" else "",
+                "qq", o.optJSONObject("file")?.optString("media_mid") ?: mid))
+        }
+        if (out.isEmpty()) throw Exception("QQ 榜单为空")
+        return out
+    }
+
+    /** 我的歌单（网易云/QQ 登录态） */
+    fun myPlaylists(): List<Pair<String, String>> {
+        val out = mutableListOf<Pair<String, String>>()
+        try {
+            val cookie = cookieOf("netease")
+            if (cookie.isNotEmpty()) {
+                val uid = cookieValue(cookie, "__csrf")
+                val acc = JSONObject(http("https://music.163.com/api/nuser/account/get",
+                    "https://music.163.com", extra = mapOf("Cookie" to cookie)))
+                val userId = acc.optJSONObject("account")?.optLong("id") ?: 0L
+                if (userId > 0) {
+                    val text = http("https://music.163.com/api/user/playlist/?offset=0&limit=50&uid=$userId",
+                        "https://music.163.com", extra = mapOf("Cookie" to cookie))
+                    val arr = JSONObject(text).optJSONArray("playlist") ?: JSONArray()
+                    for (i in 0 until arr.length()) {
+                        val o = arr.optJSONObject(i) ?: continue
+                        out.add(("netease:" + o.optLong("id")) to ("网易云 · " + o.optString("name")))
+                    }
+                }
+            }
+        } catch (e: Exception) { }
+        return out
+    }
+
+    fun playlistSongs(key: String): List<Song> {
+        val id = key.substringAfter(":")
+        if (key.startsWith("netease:")) {
+            val text = http("https://music.163.com/api/playlist/detail?id=$id", "https://music.163.com",
+                extra = mapOf("Cookie" to cookieOf("netease")))
+            val tracks = JSONObject(text).optJSONObject("result")?.optJSONArray("tracks") ?: JSONArray()
+            val out = mutableListOf<Song>()
+            for (i in 0 until tracks.length()) {
+                val o = tracks.optJSONObject(i) ?: continue
+                val ars = o.optJSONArray("artists")
+                val artist = if (ars != null && ars.length() > 0)
+                    (0 until ars.length()).joinToString("/") { ars.optJSONObject(it)?.optString("name") ?: "" } else ""
+                val al = o.optJSONObject("album")
+                out.add(Song(o.optLong("id").toString(), o.optString("name"), artist,
+                    al?.optString("name") ?: "",
+                    coverUrl(al?.optString("picUrl") ?: "").let { if (it.isEmpty()) it else it + "?param=300y300" },
+                    "netease"))
+            }
+            return out
+        }
+        return emptyList()
     }
 
     private fun chartKuwo(bangId: Int): List<Song> {
@@ -426,27 +539,38 @@ object Api {
     }
 
     fun playUrl(song: Song): String {
+        val reasons = mutableListOf<String>()
         if (song.source.startsWith("plugin:")) {
-            val ctx = appContext ?: throw Exception("插件未初始化")
-            try { return Plugins.playUrl(ctx, song) } catch (e: Exception) { }
+            val ctx = appContext
+            if (ctx != null) try {
+                val u = Plugins.playUrl(ctx, song)
+                if (probeUrl(u)) return u else reasons.add("插件链接不可播")
+            } catch (e: Exception) { reasons.add("插件:${e.message}") }
         }
-        try { return playUrlDirect(song) } catch (e: Exception) { }
-        // 跨源兜底：去其他源搜同名同歌手（酷我/网易云/QQ 依次）
+        if (!song.source.startsWith("cross:"))
+        try {
+            val u = playUrlDirect(song)
+            if (probeUrl(u)) return u else reasons.add("${song.source}链接被拦")
+        } catch (e: Exception) { reasons.add(e.message ?: song.source) }
+        // 跨源兜底：去其他源搜同名同歌手，逐个校验
         val kw = song.name + " " + song.artist.substringBefore("/")
         for (src in listOf("kuwo", "netease", "qq")) {
-            if (src == song.source) continue
+            if (src == song.source.removePrefix("cross:")) continue
             val candidates = try {
                 when (src) {
                     "kuwo" -> searchKuwo(kw)
                     "netease" -> searchNetease(kw)
-                    else -> searchQQ(kw)
+                    else -> if (cookieOf("qq").isNotEmpty()) searchQQ(kw) else emptyList()
                 }
             } catch (e: Exception) { emptyList() }
             for (c in candidates.take(3)) {
-                try { return playUrlDirect(c) } catch (e: Exception) { }
+                try {
+                    val u = playUrlDirect(c)
+                    if (probeUrl(u)) return u
+                } catch (e: Exception) { }
             }
         }
-        throw Exception("拿不到播放链接，可能为付费歌曲")
+        throw Exception("播放失败（" + reasons.distinct().joinToString("；") + "），可能为付费/下架歌曲")
     }
 
     private fun playUrlDirect(song: Song): String {
@@ -524,7 +648,44 @@ object Api {
                 if (out.isNotEmpty()) return out.sortedBy { it.first }
             }
         } catch (e: Exception) { }
+        // 本源无歌词：跨源搜同名取歌词
+        try {
+            val kw = song.name + " " + song.artist.substringBefore("/")
+            for (c in (searchKuwo(kw) + searchNetease(kw)).take(4)) {
+                if (c.source == song.source && c.id == song.id) continue
+                val l = lyricsDirect(c)
+                if (l.isNotEmpty()) return l
+            }
+        } catch (e: Exception) { }
         return emptyList()
+    }
+
+    private fun lyricsDirect(song: Song): List<Pair<Long, String>> {
+        val copy = Song(song.id, song.name, song.artist, song.album, song.cover, song.source, song.extra)
+        // 复用 lyrics 主逻辑但避免递归：临时标记
+        return try {
+            when (copy.source) {
+                "qq" -> lyricsQQ(copy)
+                "netease" -> {
+                    val text = http("https://music.163.com/api/song/lyric?id=${copy.id}&lv=1&kv=1&tv=-1",
+                        "https://music.163.com", extra = mapOf("Cookie" to cookieOf("netease")))
+                    parseLrc(JSONObject(text).optJSONObject("lrc")?.optString("lyric") ?: "")
+                }
+                "kuwo" -> {
+                    val text = http("https://www.kuwo.cn/newh5/singles/songinfoandlrc?musicId=${copy.id}&httpsStatus=1",
+                        "https://www.kuwo.cn/")
+                    val arr = JSONObject(text).optJSONObject("data")?.optJSONArray("lrclist") ?: JSONArray()
+                    val out = mutableListOf<Pair<Long, String>>()
+                    for (i in 0 until arr.length()) {
+                        val o = arr.optJSONObject(i) ?: continue
+                        val t = (o.optString("time").toDoubleOrNull() ?: continue) * 1000
+                        out.add(t.toLong() to o.optString("lineLyric"))
+                    }
+                    out.sortedBy { it.first }
+                }
+                else -> emptyList()
+            }
+        } catch (e: Exception) { emptyList() }
     }
 
     private fun parseLrc(lrc: String): List<Pair<Long, String>> {
