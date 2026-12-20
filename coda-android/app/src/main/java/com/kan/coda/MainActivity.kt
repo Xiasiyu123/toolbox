@@ -32,16 +32,19 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        Ui.init(this)
+        Api.preferred = Store.source(this)
+        Api.quality = Store.quality(this)
         if (android.os.Build.VERSION.SDK_INT >= 33)
             requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 1)
 
-        val root = Ui.col(this).apply { setBackgroundColor(Ui.BG) }
+        val root = Ui.col(this).apply { background = Ui.gradientBg() }
         // 顶部标题 + 搜索
         val head = Ui.col(this).apply { setPadding(Ui.dp(this@MainActivity, 20), Ui.dp(this@MainActivity, 16),
             Ui.dp(this@MainActivity, 20), Ui.dp(this@MainActivity, 8)) }
         head.addView(Ui.text(this, "Coda", 30f, Ui.TEXT, true))
         val searchRow = Ui.row(this).apply {
-            background = Ui.rounded(Ui.CARD, 14, this@MainActivity)
+            background = Ui.glass(this@MainActivity, 16)
             setPadding(Ui.dp(this@MainActivity, 14), Ui.dp(this@MainActivity, 4),
                 Ui.dp(this@MainActivity, 8), Ui.dp(this@MainActivity, 4))
             layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = Ui.dp(this@MainActivity, 12) }
@@ -72,7 +75,7 @@ class MainActivity : Activity() {
 
         // 底部播放条（仿 Coda）
         bottomBar = Ui.row(this).apply {
-            background = Ui.rounded(Ui.CARD, 18, this@MainActivity)
+            background = Ui.glass(this@MainActivity, 20)
             setPadding(Ui.dp(this@MainActivity, 12), Ui.dp(this@MainActivity, 10),
                 Ui.dp(this@MainActivity, 12), Ui.dp(this@MainActivity, 10))
             layoutParams = LinearLayout.LayoutParams(-1, -2).apply {
@@ -99,9 +102,9 @@ class MainActivity : Activity() {
         root.addView(bottomBar)
 
         // 底部页签
-        val tabs = Ui.row(this).apply { setBackgroundColor(Ui.CARD)
+        val tabs = Ui.row(this).apply { background = Ui.glass(this@MainActivity, 0)
             setPadding(0, Ui.dp(this@MainActivity, 6), 0, Ui.dp(this@MainActivity, 10)) }
-        listOf("home" to "首页", "fav" to "收藏", "history" to "历史").forEach { (key, label) ->
+        listOf("home" to "首页", "fav" to "收藏", "history" to "历史", "settings" to "设置").forEach { (key, label) ->
             val tv = Ui.text(this, label, 15f, Ui.SUB, true).apply {
                 gravity = Gravity.CENTER
                 layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
@@ -141,6 +144,59 @@ class MainActivity : Activity() {
             "home" -> loadChart(charts[0])
             "fav" -> { titleView.text = "我的收藏"; showSongs(Store.favorites(this), "还没有收藏，点歌曲右侧 ♥ 收藏") }
             "history" -> { titleView.text = "最近播放"; showSongs(Store.history(this), "还没有播放记录") }
+            "settings" -> { titleView.text = "设置"; showSettings() }
+        }
+    }
+
+
+    // ---------- 设置页 ----------
+    private fun settingRow(label: String, value: String, onClick: () -> Unit): View {
+        val row = Ui.row(this).apply {
+            background = Ui.glass(this@MainActivity, 16)
+            setPadding(Ui.dp(this@MainActivity, 16), Ui.dp(this@MainActivity, 14),
+                Ui.dp(this@MainActivity, 16), Ui.dp(this@MainActivity, 14))
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = Ui.dp(this@MainActivity, 10) }
+            setOnClickListener { onClick() }
+        }
+        row.addView(Ui.text(this, label, 16f, Ui.TEXT, true).apply {
+            layoutParams = LinearLayout.LayoutParams(0, -2, 1f) })
+        row.addView(Ui.text(this, value, 15f, Ui.ACCENT, true))
+        return row
+    }
+
+    private fun showSettings() {
+        listBox.removeAllViews()
+        listBox.addView(settingRow("音源", if (Store.source(this) == "netease") "网易云" else "酷我") {
+            val next = if (Store.source(this) == "netease") "kuwo" else "netease"
+            Store.setSource(this, next); Api.preferred = next; showSettings()
+        })
+        listBox.addView(settingRow("音质", if (Store.quality(this) == "128kmp3") "标准 128k" else "高品质 320k") {
+            val next = if (Store.quality(this) == "128kmp3") "320kmp3" else "128kmp3"
+            Store.setQuality(this, next); Api.quality = next; showSettings()
+        })
+        listBox.addView(settingRow("歌词", if (Store.lyricsOn(this)) "开" else "关") {
+            Store.setLyricsOn(this, !Store.lyricsOn(this)); showSettings()
+        })
+        listBox.addView(settingRow("深色模式", if (Store.dark(this)) "开" else "关") {
+            Store.setDark(this, !Store.dark(this)); recreate()
+        })
+        listBox.addView(settingRow("检查更新", "›") { checkUpdate() })
+        listBox.addView(Ui.text(this, "Coda 安卓版 1.1.0 · 仿 iOS Coda 玻璃质感\n音源酷我/网易云双源兜底，榜单失败自动切源", 13f, Ui.SUB).apply {
+            maxLines = 3; setPadding(Ui.dp(this@MainActivity, 6), Ui.dp(this@MainActivity, 14), 0, 0) })
+    }
+
+    private fun checkUpdate() {
+        Toast.makeText(this, "正在检查更新…", Toast.LENGTH_SHORT).show()
+        thread {
+            val msg = try {
+                val url = java.net.URL("https://gh-proxy.com/https://github.com/Xiasiyu123/toolbox/releases/download/latest/Coda-Android.apk")
+                val c = url.openConnection() as java.net.HttpURLConnection
+                c.requestMethod = "HEAD"; c.connectTimeout = 10000; c.readTimeout = 10000
+                val ok = c.responseCode in 200..399
+                c.disconnect()
+                if (ok) "工具箱主页有最新版 Coda-Android.apk，可下载覆盖安装" else "暂时查不到更新，稍后再试"
+            } catch (e: Exception) { "检查更新失败：${e.message}" }
+            main.post { Toast.makeText(this, msg, Toast.LENGTH_LONG).show() }
         }
     }
 
@@ -184,7 +240,7 @@ class MainActivity : Activity() {
             charts.forEach { chart ->
                 chips.addView(Ui.text(this, chart.first, 14f,
                     if (titleView.text == chart.first) Color.WHITE else Ui.TEXT, true).apply {
-                    background = Ui.rounded(if (titleView.text == chart.first) Ui.ACCENT else Ui.CARD, 16, this@MainActivity)
+                    background = if (titleView.text == chart.first) Ui.rounded(Ui.ACCENT, 16, this@MainActivity) else Ui.glass(this@MainActivity, 16)
                     setPadding(Ui.dp(this@MainActivity, 14), Ui.dp(this@MainActivity, 7),
                         Ui.dp(this@MainActivity, 14), Ui.dp(this@MainActivity, 7))
                     layoutParams = LinearLayout.LayoutParams(-2, -2).apply { rightMargin = Ui.dp(this@MainActivity, 8) }
@@ -221,7 +277,7 @@ class MainActivity : Activity() {
 
     private fun songRow(song: Song, onClick: () -> Unit): View {
         val row = Ui.row(this).apply {
-            background = Ui.rounded(Ui.CARD, 14, this@MainActivity)
+            background = Ui.glass(this@MainActivity, 16)
             setPadding(Ui.dp(this@MainActivity, 10), Ui.dp(this@MainActivity, 8),
                 Ui.dp(this@MainActivity, 10), Ui.dp(this@MainActivity, 8))
             layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = Ui.dp(this@MainActivity, 8) }

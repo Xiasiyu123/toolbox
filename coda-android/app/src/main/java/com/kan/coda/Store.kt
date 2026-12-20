@@ -25,6 +25,16 @@ object Store {
         return idx < 0
     }
 
+    // 设置：音源/音质/歌词/深色
+    fun source(c: Context) = prefs(c).getString("source", "kuwo") ?: "kuwo"
+    fun setSource(c: Context, v: String) = prefs(c).edit().putString("source", v).apply()
+    fun quality(c: Context) = prefs(c).getString("quality", "320kmp3") ?: "320kmp3"
+    fun setQuality(c: Context, v: String) = prefs(c).edit().putString("quality", v).apply()
+    fun lyricsOn(c: Context) = prefs(c).getBoolean("lyrics", true)
+    fun setLyricsOn(c: Context, v: Boolean) = prefs(c).edit().putBoolean("lyrics", v).apply()
+    fun dark(c: Context) = prefs(c).getBoolean("dark", false)
+    fun setDark(c: Context, v: Boolean) = prefs(c).edit().putBoolean("dark", v).apply()
+
     fun history(c: Context) = load(c, "history")
     fun addHistory(c: Context, s: Song) {
         val list = history(c)

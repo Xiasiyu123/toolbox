@@ -43,7 +43,8 @@ class PlayerActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val root = Ui.col(this).apply { setBackgroundColor(Ui.BG)
+        Ui.init(this)
+        val root = Ui.col(this).apply { background = Ui.gradientBg()
             setPadding(Ui.dp(this@PlayerActivity, 24), Ui.dp(this@PlayerActivity, 14),
                 Ui.dp(this@PlayerActivity, 24), Ui.dp(this@PlayerActivity, 20)) }
         val back = Ui.text(this, "⌄", 28f, Ui.SUB, true).apply { setOnClickListener { finish() } }
@@ -149,6 +150,12 @@ class PlayerActivity : Activity() {
             lyrics = emptyList(); currentLine = -1
             lyricBox.removeAllViews()
             lyricBox.addView(Ui.text(this, "歌词加载中…", 15f, Ui.SUB).apply { gravity = Gravity.CENTER })
+            if (!Store.lyricsOn(this)) {
+                lyricBox.removeAllViews()
+                lyricBox.addView(Ui.text(this, "歌词已关闭（设置里可打开）", 15f, Ui.SUB).apply { gravity = Gravity.CENTER })
+                lyricViews = emptyList()
+                return
+            }
             thread {
                 val l = Api.lyrics(song)
                 main.post {
