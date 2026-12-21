@@ -827,8 +827,12 @@ edit("Sources/Coda/Core/Player/NowPlayingManager.swift", [
         // 不要画在专辑封面上。封面恢复原图, 不再重绘。
         // 动画封面键会让系统走特殊呈现, 一并去掉, 回到标准
         // Now Playing 呈现(进度条+两端时间标签由系统生成)。
-        info.removeValue(forKey: MPNowPlayingInfoProperty3x4AnimatedArtwork)
-        info.removeValue(forKey: MPNowPlayingInfoProperty1x1AnimatedArtwork)
+        #if os(iOS)
+        if #available(iOS 26.0, *) {
+            info.removeValue(forKey: MPNowPlayingInfoProperty3x4AnimatedArtwork)
+            info.removeValue(forKey: MPNowPlayingInfoProperty1x1AnimatedArtwork)
+        }
+        #endif
         let rate: Double = info[MPNowPlayingInfoPropertyPlaybackRate] as? Double ?? 0
         lastElapsedPushUptime = ProcessInfo.processInfo.systemUptime
         lastElapsedPushValue = info[MPNowPlayingInfoPropertyElapsedPlaybackTime] as? TimeInterval ?? 0
