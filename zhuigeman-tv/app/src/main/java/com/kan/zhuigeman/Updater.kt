@@ -130,10 +130,10 @@ object Updater {
                         var lastUi = 0L
                         conn.inputStream.use { input ->
                             file.outputStream().use { out ->
-                                val buf = ByteArray(64 * 1024); var n: Int
+                                val buf = ByteArray(64 * 1024); var n = 0
                                 while (winner.get() == null &&
                                     input.read(buf).also { n = it } > 0) {
-                                    out.write(buf, 0, n); stats[i][0] += n
+                                    out.write(buf, 0, n); stats[i][0] = stats[i][0] + n
                                     val now = System.currentTimeMillis()
                                     if (now - lastUi > 200) {
                                         lastUi = now
