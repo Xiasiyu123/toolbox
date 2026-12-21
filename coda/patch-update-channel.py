@@ -158,15 +158,13 @@ enum ReleaseChecker {
     /// 更新下载多通道竞速：镜像+直连同时测速（Range 拉前 256KB），
     /// 谁先完成用谁，避免单通道排队卡慢镜像（Kan 2026-12-21 长期规则）。
     static func fastestDownloadURL(_ url: URL) async -> URL {
-        let raw = url.absoluteString
-        let direct = raw
+        let direct = url.absoluteString
             .replacingOccurrences(of: "https://gh-proxy.com/", with: "")
             .replacingOccurrences(of: "https://ghfast.top/", with: "")
-        let candidates = [
-            "https://gh-proxy.com/" + direct,
-            "https://ghfast.top/" + direct,
-            direct,
-        ].compactMap(URL.init(string:))
+        var candidates: [URL] = []
+        for prefix in ["https://gh-proxy.com/", "https://ghfast.top/", ""] {
+            if let candidate = URL(string: prefix + direct) { candidates.append(candidate) }
+        }
         return await withTaskGroup(of: URL?.self) { group in
             for candidate in candidates {
                 group.addTask {
