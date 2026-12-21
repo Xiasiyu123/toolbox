@@ -1473,7 +1473,7 @@ enum AnimeUpdateChecker {
                 if let build = buildDate, updatedAt <= build.addingTimeInterval(3600) {
                     return nil
                 }
-                return AnimeUpdateInfo(updatedAt: updatedAt, downloadURL: url,
+                return AnimeUpdateInfo(updatedAt: updatedAt, downloadURL: await fastestDownloadURL(url),
                                        notes: section["notes"] as? String ?? "")
             }
         }
@@ -1491,9 +1491,45 @@ enum AnimeUpdateChecker {
                 return nil
             }
             let notes = await fetchNotesSection()?["notes"] as? String ?? ""
-            return AnimeUpdateInfo(updatedAt: updatedAt, downloadURL: url, notes: notes)
+            return AnimeUpdateInfo(updatedAt: updatedAt, downloadURL: await fastestDownloadURL(url), notes: notes)
         }
         throw AnimeError.message("连不上更新服务器")
+    }
+
+
+    /// 更新下载多通道竞速：镜像+直连同时测速（Range 拉前 256KB），
+    /// 谁先完成用谁，避免单通道排队卡慢镜像（Kan 2026-12-21 长期规则）。
+    static func fastestDownloadURL(_ url: URL) async -> URL {
+        let raw = url.absoluteString
+        let direct = raw
+            .replacingOccurrences(of: "https://gh-proxy.com/", with: "")
+            .replacingOccurrences(of: "https://ghfast.top/", with: "")
+        let candidates = [
+            "https://gh-proxy.com/" + direct,
+            "https://ghfast.top/" + direct,
+            direct,
+        ].compactMap(URL.init(string:))
+        return await withTaskGroup(of: URL?.self) { group in
+            for candidate in candidates {
+                group.addTask {
+                    var req = URLRequest(url: candidate)
+                    req.setValue("bytes=0-262143", forHTTPHeaderField: "Range")
+                    req.timeoutInterval = 15
+                    guard let (data, response) = try? await URLSession.shared.data(for: req),
+                          let http = response as? HTTPURLResponse,
+                          (200..<300).contains(http.statusCode),
+                          data.count > 1024 else { return nil }
+                    return candidate
+                }
+            }
+            for await result in group {
+                if let result {
+                    group.cancelAll()
+                    return result
+                }
+            }
+            return url
+        }
     }
 
     /// 不再提醒此版本（下个新版 updatedAt 不同会再弹）
