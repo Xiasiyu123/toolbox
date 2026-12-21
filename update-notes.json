@@ -1,1 +1,37 @@
-{"coda":{"date":"2026-12-20","notes":"CarPlay 播放时间改到进度条两端：去掉歌名行拼的时间（只留歌名歌手），补齐系统两端时间所需的 duration/elapsed/rate/isLiveStream=false/mediaType 等键。仪表盘小卡片系统只显示细进度条，点开 Now Playing 全屏页可见两端时间（左已播、右剩余时长）。","updatedAt":"2026-12-20T15:24:42Z","downloads":{"ios":"https://gh-proxy.com/https://github.com/Xiasiyu123/toolbox/releases/download/latest/Coda-iOS.ipa","mac":"https://gh-proxy.com/https://github.com/Xiasiyu123/toolbox/releases/download/latest/Coda-Mac-1.2.1-toolbox.zip"}},"zhuigeman":{"date":"2026-12-18","notes":"修复检查更新连不上：改多通道（国内镜像优先），弹窗带更新说明，失败可重试。","updatedAt":"2026-12-20T15:24:42Z","downloads":{"ios":"https://gh-proxy.com/https://github.com/Xiasiyu123/toolbox/releases/download/latest/zhuigeman-iOS.ipa","mac":"https://gh-proxy.com/https://github.com/Xiasiyu123/toolbox/releases/download/latest/zhuigeman-Mac.dmg"}},"zhuigeman-tv":{"date":"2026-12-20","notes":"追个漫安卓 TV 版 1.0.5：改固定签名（这版须先卸载旧版再装，之后 App 内更新可直接覆盖）；下载更新进度条显示百分比/大小/速度。","downloads":{"apk":"https://gh-proxy.com/https://github.com/Xiasiyu123/toolbox/releases/download/latest/zhuigeman-tv.apk"},"versionCode":6,"versionName":"1.0.5"},"coda-android":{"date":"2026-12-20","version":"2.1.1","notes":"Coda 安卓版 2.1.1：修复更新安装签名不一致（改固定签名，这版须先卸载旧版再装，数据会清，之后 App 内更新可直接覆盖）；下载更新显示进度条（百分比/大小/速度）。","downloads":{"apk":"https://gh-proxy.com/https://github.com/Xiasiyu123/toolbox/releases/download/latest/Coda-Android.apk"}}}
+{
+  "coda": {
+    "date": "2026-12-21",
+    "notes": "CarPlay 仪表盘小卡片也能看时间了：封面底部画进度条，左端已播时长、右端总时长，每秒刷新；歌词大字/歌名小字保留。",
+    "updatedAt": "2026-12-20T15:24:42Z",
+    "downloads": {
+      "ios": "https://gh-proxy.com/https://github.com/Xiasiyu123/toolbox/releases/download/latest/Coda-iOS.ipa",
+      "mac": "https://gh-proxy.com/https://github.com/Xiasiyu123/toolbox/releases/download/latest/Coda-Mac-1.2.1-toolbox.zip"
+    }
+  },
+  "zhuigeman": {
+    "date": "2026-12-18",
+    "notes": "修复检查更新连不上：改多通道（国内镜像优先），弹窗带更新说明，失败可重试。",
+    "updatedAt": "2026-12-20T15:24:42Z",
+    "downloads": {
+      "ios": "https://gh-proxy.com/https://github.com/Xiasiyu123/toolbox/releases/download/latest/zhuigeman-iOS.ipa",
+      "mac": "https://gh-proxy.com/https://github.com/Xiasiyu123/toolbox/releases/download/latest/zhuigeman-Mac.dmg"
+    }
+  },
+  "zhuigeman-tv": {
+    "date": "2026-12-20",
+    "notes": "追个漫安卓 TV 版 1.0.5：改固定签名（这版须先卸载旧版再装，之后 App 内更新可直接覆盖）；下载更新进度条显示百分比/大小/速度。",
+    "downloads": {
+      "apk": "https://gh-proxy.com/https://github.com/Xiasiyu123/toolbox/releases/download/latest/zhuigeman-tv.apk"
+    },
+    "versionCode": 6,
+    "versionName": "1.0.5"
+  },
+  "coda-android": {
+    "date": "2026-12-20",
+    "version": "2.1.1",
+    "notes": "Coda 安卓版 2.1.1：修复更新安装签名不一致（改固定签名，这版须先卸载旧版再装，数据会清，之后 App 内更新可直接覆盖）；下载更新显示进度条（百分比/大小/速度）。",
+    "downloads": {
+      "apk": "https://gh-proxy.com/https://github.com/Xiasiyu123/toolbox/releases/download/latest/Coda-Android.apk"
+    }
+  }
+}
