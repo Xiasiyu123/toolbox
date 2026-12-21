@@ -31,6 +31,12 @@ object Updater {
     private val pool = Executors.newSingleThreadExecutor()
 
     fun checkOnLaunch(act: Activity) {
+        // 每天首次打开查一次，没更新不弹
+        val prefs0 = act.getSharedPreferences("updater", Activity.MODE_PRIVATE)
+        val today0 = java.text.SimpleDateFormat("yyyyMMdd", java.util.Locale.US)
+            .format(java.util.Date())
+        if (prefs0.getString("lastCheckDay", "") == today0) return
+        prefs0.edit().putString("lastCheckDay", today0).apply()
         pool.execute {
             try {
                 val json = fetchNotes() ?: return@execute
@@ -38,21 +44,21 @@ object Updater {
                 val remoteCode = tv.optInt("versionCode", 0)
                 val localCode = localVersionCode(act)
                 if (remoteCode <= localCode) return@execute
-                // 同一版本一天只弹一次，避免每次启动打扰
+                // 不再提醒此版本（下个新版 versionCode 不同会再弹）
                 val prefs = act.getSharedPreferences("updater", Activity.MODE_PRIVATE)
-                val today = java.text.SimpleDateFormat("yyyyMMdd", java.util.Locale.US)
-                    .format(java.util.Date())
-                if (prefs.getString("prompted", "") == "$remoteCode-$today") return@execute
-                prefs.edit().putString("prompted", "$remoteCode-$today").apply()
+                if (prefs.getInt("dismissedCode", 0) == remoteCode) return@execute
                 val notes = tv.optString("notes", "")
                 val apkUrl = tv.optJSONObject("downloads")?.optString("apk", "") ?: ""
                 act.runOnUiThread {
                     if (act.isFinishing) return@runOnUiThread
                     AlertDialog.Builder(act)
                         .setTitle("有新版本")
-                        .setMessage(notes)
+                        .setMessage(if (notes.isNotEmpty()) "更新内容：$notes" else notes)
                         .setPositiveButton("立即更新") { _, _ -> downloadAndInstall(act, apkUrl) }
                         .setNegativeButton("以后再说", null)
+                        .setNeutralButton("不再提醒") { _, _ ->
+                            prefs.edit().putInt("dismissedCode", remoteCode).apply()
+                        }
                         .show()
                 }
             } catch (_: Exception) { /* 查不到更新不打扰使用 */ }

@@ -85,11 +85,15 @@ struct AnimeRootView: View {
                 updateInfo = info
             }
         }
-        .alert(item: $updateInfo) { info in
-            Alert(title: Text("有新版本"),
-                  message: Text("新版更新于 \(info.updatedText)。\(info.notes.isEmpty ? "" : "\n\n更新内容：\(info.notes)")\n\n点「下载更新」会打开浏览器下载安装包，下载后用你的证书自签安装即可，数据保留。"),
-                  primaryButton: .default(Text("下载更新")) { UIApplication.shared.open(info.downloadURL) },
-                  secondaryButton: .cancel(Text("以后再说")))
+        .alert("有新版本", isPresented: Binding(
+            get: { updateInfo != nil },
+            set: { if !$0 { updateInfo = nil } }
+        ), presenting: updateInfo) { info in
+            Button("立即更新") { UIApplication.shared.open(info.downloadURL) }
+            Button("以后再说", role: .cancel) {}
+            Button("不再提醒") { AnimeUpdateChecker.dismiss(info) }
+        } message: { info in
+            Text("新版更新于 \(info.updatedText)。\(info.notes.isEmpty ? "" : "\n\n更新内容：\(info.notes)")\n\n点「立即更新」会打开浏览器下载安装包，下载后用你的证书自签安装即可，数据保留。")
         }
         .animeToast()
         .environmentObject(library)

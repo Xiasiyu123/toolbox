@@ -1496,7 +1496,13 @@ enum AnimeUpdateChecker {
         throw AnimeError.message("连不上更新服务器")
     }
 
-    /// 启动自动检查：每天最多一次，有新版才返回
+    /// 不再提醒此版本（下个新版 updatedAt 不同会再弹）
+    static func dismiss(_ info: AnimeUpdateInfo) {
+        UserDefaults.standard.set(info.updatedAt.timeIntervalSince1970,
+                                  forKey: "anime.update.dismissedVersion")
+    }
+
+    /// 启动自动检查：每天首次打开查一次，只有有新版才返回（没更新不弹）
     static func autoCheck() async -> AnimeUpdateInfo? {
         let key = "anime.update.lastAutoCheckDay"
         let day = DateFormatter()
@@ -1505,6 +1511,9 @@ enum AnimeUpdateChecker {
         let today = day.string(from: Date())
         if UserDefaults.standard.string(forKey: key) == today { return nil }
         UserDefaults.standard.set(today, forKey: key)
-        return try? await check()
+        guard let info = try? await check() else { return nil }
+        let dismissed = UserDefaults.standard.double(forKey: "anime.update.dismissedVersion")
+        if dismissed == info.updatedAt.timeIntervalSince1970 { return nil }
+        return info
     }
 }

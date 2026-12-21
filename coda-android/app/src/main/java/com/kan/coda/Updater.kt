@@ -20,7 +20,7 @@ import kotlin.concurrent.thread
  * 有新版弹窗带更新说明，点下载 APK 并调起安装。
  */
 object Updater {
-    const val CURRENT_VERSION = "2.1.1"
+    const val CURRENT_VERSION = "2.1.2"
     private val main = Handler(Looper.getMainLooper())
 
     private val notesUrls = listOf(
@@ -78,11 +78,17 @@ object Updater {
                 when {
                     version.isEmpty() -> if (!silent)
                         Toast.makeText(activity, "检查更新失败，请确认网络后重试", Toast.LENGTH_LONG).show()
-                    newer(version, CURRENT_VERSION) -> AlertDialog.Builder(activity)
+                    newer(version, CURRENT_VERSION) &&
+                        !(silent && Store.str(activity, "updateDismissedVersion") == version) ->
+                        AlertDialog.Builder(activity)
                         .setTitle("发现新版 Coda $version")
-                        .setMessage((if (date.isNotEmpty()) "$date\n\n" else "") + notes)
-                        .setPositiveButton("下载更新") { _, _ -> downloadAndInstall(activity) }
-                        .setNegativeButton("稍后再说", null)
+                        .setMessage((if (date.isNotEmpty()) "$date\n\n" else "") +
+                            if (notes.isNotEmpty()) "更新内容：$notes" else notes)
+                        .setPositiveButton("立即更新") { _, _ -> downloadAndInstall(activity) }
+                        .setNegativeButton("以后再说", null)
+                        .setNeutralButton("不再提醒") { _, _ ->
+                            Store.setStr(activity, "updateDismissedVersion", version)
+                        }
                         .show()
                     else -> if (!silent)
                         Toast.makeText(activity, "已是最新版 $CURRENT_VERSION", Toast.LENGTH_LONG).show()

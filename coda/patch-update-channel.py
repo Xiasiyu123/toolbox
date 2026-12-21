@@ -200,6 +200,26 @@ edit("Sources/Coda/Features/Pages/IOSUpdater.swift", [
         if interactive { showSheet = true }"""),
     ("if ReleaseChecker.isNewer(latest.version, than: ReleaseChecker.currentVersion) {",
      "if ReleaseChecker.hasUpdate(latest) {"),
+    # 每天首次自动检查: 只有新版才弹; 点过不再提醒的版本不弹(下个新版再弹)
+    ("""                    phase = .available(latest)
+                    showSheet = true""",
+     """                    phase = .available(latest)
+                    let dismissedKey = "coda.update.dismissedVersion"
+                    let versionKey = "\\(latest.version)-\\(latest.updatedAt?.timeIntervalSince1970 ?? 0)"
+                    if interactive || UserDefaults.standard.string(forKey: dismissedKey) != versionKey {
+                        showSheet = true
+                    }"""),
+    # 弹窗加不再提醒按钮, 稍后改以后再说(明天首次再弹)
+    ("                laterButton",
+     """                laterButton
+                Button("不再提醒") {
+                    let versionKey = "\\(release.version)-\\(release.updatedAt?.timeIntervalSince1970 ?? 0)"
+                    UserDefaults.standard.set(versionKey, forKey: "coda.update.dismissedVersion")
+                    IOSUpdater.shared.showSheet = false
+                    dismiss()
+                }
+                .buttonStyle(.plain).font(Theme.Typography.secondary).foregroundStyle(.secondary)"""),
+    ('Button("稍后")', 'Button("以后再说")'),
     ('pendingDownloadFilename = "Coda-\\(release.version).ipa"',
      'pendingDownloadFilename = "Coda-iOS.ipa"'),
     # 失败页加重试按钮; 下载失败也给中文人话(不再露 NSURLError 英文)
@@ -279,15 +299,22 @@ final class UpdaterManager: ObservableObject {
         Task {
             do {
                 let latest = try await ReleaseChecker.latest()
-                if ReleaseChecker.hasUpdate(latest) {
+                let dismissedKey = "coda.update.dismissedVersion"
+                let versionKey = "\\(latest.version)-\\(latest.updatedAt?.timeIntervalSince1970 ?? 0)"
+                if ReleaseChecker.hasUpdate(latest),
+                   interactive || UserDefaults.standard.string(forKey: dismissedKey) != versionKey {
                     RunLog.info(.update, "发现新版本 \\(latest.version)")
                     let alert = NSAlert()
                     alert.messageText = "发现新版本 \\(latest.version)"
                     alert.informativeText = "当前版本 \\(ReleaseChecker.currentVersion)。\\(latest.notes.isEmpty ? "" : "\\n\\n更新内容：\\(latest.notes)")\\n\\n点「下载更新」下载 Mac 版安装包，解压后拖到「应用程序」覆盖即可，数据保留。"
-                    alert.addButton(withTitle: "下载更新")
-                    alert.addButton(withTitle: "稍后")
-                    if alert.runModal() == .alertFirstButtonReturn, let url = latest.ipaURL {
+                    alert.addButton(withTitle: "立即更新")
+                    alert.addButton(withTitle: "以后再说")
+                    alert.addButton(withTitle: "不再提醒")
+                    let response = alert.runModal()
+                    if response == .alertFirstButtonReturn, let url = latest.ipaURL {
                         NSWorkspace.shared.open(url)
+                    } else if response == .alertThirdButtonReturn {
+                        UserDefaults.standard.set(versionKey, forKey: dismissedKey)
                     }
                 } else if interactive {
                     let alert = NSAlert()
