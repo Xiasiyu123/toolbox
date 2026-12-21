@@ -879,4 +879,54 @@ edit("Sources/Coda/Core/Player/PlayerService.swift", [
         ensureAudioSessionActiveForPlayback()"""),
 ])
 
+# 13) CarPlay 权限与场景(Kan 2026-12-21: 没有 CarPlay 权限,
+# 全屏播放页显示"未在播放")。原版已有完整 CarPlay 界面
+# (CarPlayConnector 四标签 + CPNowPlayingTemplate)与场景代理
+# CarPlaySceneDelegate, 只是默认不开启: entitlement 与场景声明
+# 靠 Scripts/configure-ios.sh --carplay 生成覆盖文件, CI 没跑它。
+# 这里用 plistlib 生成等价覆盖(不依赖 macOS PlistBuddy):
+# Generated/Info-CarPlay.plist(UISupportsCarPlay + CarPlay 场景)、
+# Generated/CodaIOS-CarPlay.entitlements(carplay-audio)、
+# CarPlay.local.xcconfig(Shared.xcconfig 用 #include? 拾取)。
+# 注意: com.apple.developer.carplay-audio 是受限 entitlement,
+# CI 未签名编译不受影响; P12 自签时描述文件不含此权限,
+# 签名工具可能剥离它或安装失败, 能否在车机出现以实机为准。
+import plistlib
+
+_cfg = root / "Sources/iOS&iPadOS/Config"
+_gen = _cfg / "Generated"
+_gen.mkdir(parents=True, exist_ok=True)
+
+with open(_cfg / "Info.plist", "rb") as _f:
+    _info = plistlib.load(_f)
+_info["UISupportsCarPlay"] = True
+_info["UIApplicationSceneManifest"] = {
+    "UIApplicationSupportsMultipleScenes": True,
+    "UISceneConfigurations": {
+        "CPTemplateApplicationSceneSessionRoleApplication": [
+            {
+                "UISceneConfigurationName": "CarPlay",
+                "UISceneClassName": "CPTemplateApplicationScene",
+                "UISceneDelegateClassName": "$(PRODUCT_MODULE_NAME).CarPlaySceneDelegate",
+            }
+        ]
+    },
+}
+with open(_gen / "Info-CarPlay.plist", "wb") as _f:
+    plistlib.dump(_info, _f)
+
+with open(_cfg / "CodaIOS.entitlements", "rb") as _f:
+    _ent = plistlib.load(_f)
+_ent["com.apple.developer.carplay-audio"] = True
+with open(_gen / "CodaIOS-CarPlay.entitlements", "wb") as _f:
+    plistlib.dump(_ent, _f)
+
+(_cfg / "CarPlay.local.xcconfig").write_text(
+    "// CarPlay.local.xcconfig — 由 toolbox 补丁生成(等价 make configure-carplay)。\n"
+    "CODA_INFOPLIST_FILE = $(CODA_IOS_CONFIG_DIR)/Generated/Info-CarPlay.plist\n"
+    "CODA_ENTITLEMENTS_FILE = $(CODA_IOS_CONFIG_DIR)/Generated/CodaIOS-CarPlay.entitlements\n",
+    encoding="utf-8",
+)
+print("patched CarPlay overlay (entitlement + scene)")
+
 print("Coda 更新通道补丁完成")
