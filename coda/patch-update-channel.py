@@ -648,7 +648,9 @@ public struct CodaPlayIntent: AudioPlaybackIntent {
 # updateMetadata 默认 elapsed=0 也会重置。成熟写法: 推送时三件套
 # duration/elapsed/rate 齐全且为当前值。改法: 所有推送走统一入口
 # pushNowPlayingInfo(), 推送前用 livePlaybackTime 刷新三件套;
-# 播放中每秒 tick 一次(CarPlay 车机不靠系统外推时也能走);
+# 不再每秒 tick: Apple 文档说 elapsed 由系统按 rate 自动外推,
+# 频繁推送与系统插值打架; 只在播放/暂停/seek/切歌/歌词刷新时
+# 以当前 livePlaybackTime 为锚点推送, 系统自己走表;
 # CarPlay 连接时强制全量刷新。
 edit("Sources/Coda/Core/Player/NowPlayingManager.swift", [
     ("""        CarPlayConnector.shared.$isConnected
@@ -698,26 +700,17 @@ print("patched NowPlayingManager.swift (统一推送入口)")
 
 edit("Sources/Coda/Core/Player/NowPlayingManager.swift", [
     ("    private var lastElapsedPushRate: Double = -1",
-     "    private var lastElapsedPushRate: Double = -1\n    private var progressTickTask: Task<Void, Never>?\n    private var progressArtworkKey: String?"),
+     "    private var lastElapsedPushRate: Double = -1"),
     ("""        liveLyricBoundaryTask?.cancel()
         liveLyricBoundaryTask = nil
         artworkTask?.cancel()""",
-     """        progressTickTask?.cancel()
-        progressTickTask = nil
-        liveLyricBoundaryTask?.cancel()
+     """        liveLyricBoundaryTask?.cancel()
         liveLyricBoundaryTask = nil
         artworkTask?.cancel()"""),
     ("    func forceRefresh(player: PlayerService) {",
      '''    /// 统一推送入口: 推送前把 duration/elapsed/rate 刷成当前值,
-    /// 歌词/封面刷新不得用旧 elapsed 覆盖进度。播放中每秒 tick。
-    nonisolated static func codaClockText(_ seconds: TimeInterval) -> String {
-        let total = max(0, Int(seconds.rounded()))
-        if total >= 3600 {
-            return String(format: "%d:%02d:%02d", total / 3600, (total % 3600) / 60, total % 60)
-        }
-        return String(format: "%d:%02d", total / 60, total % 60)
-    }
-
+    /// 歌词/封面刷新不得用旧 elapsed 覆盖进度。不做每秒 tick,
+    /// 系统按 elapsed+rate 自动外推(Apple 文档明确不必频繁更新)。
     func pushNowPlayingInfo(refreshClock: Bool = true) {
         guard !info.isEmpty else { return }
         var clockDuration: TimeInterval =
@@ -794,99 +787,18 @@ edit("Sources/Coda/Core/Player/NowPlayingManager.swift", [
             for byte in seed.utf8 { hash = hash &* 33 &+ UInt64(byte) }
             info[MPMediaItemPropertyPersistentID] = NSNumber(value: hash)
         }
-        // Kan 2026-12-21 选定: 仪表盘小卡片系统不给时间数字,
-        // 把已播/总时长画进封面底部进度条两端, 每秒 tick 重绘。
-        applyProgressArtwork(elapsed: clockElapsed, duration: clockDuration)
+        // Kan 2026-12-21 纠正: 时间要显示在系统进度条两端,
+        // 不要画在专辑封面上。封面恢复原图, 不再重绘。
+        // 动画封面键会让系统走特殊呈现, 一并去掉, 回到标准
+        // Now Playing 呈现(进度条+两端时间标签由系统生成)。
+        info.removeValue(forKey: MPNowPlayingInfoProperty3x4AnimatedArtwork)
+        info.removeValue(forKey: MPNowPlayingInfoProperty1x1AnimatedArtwork)
         let rate: Double = info[MPNowPlayingInfoPropertyPlaybackRate] as? Double ?? 0
         lastElapsedPushUptime = ProcessInfo.processInfo.systemUptime
         lastElapsedPushValue = info[MPNowPlayingInfoPropertyElapsedPlaybackTime] as? TimeInterval ?? 0
         lastElapsedPushRate = rate
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
         MPNowPlayingInfoCenter.default().playbackState = rate > 0 ? .playing : .paused
-        if rate > 0 { startProgressTicker() }
-    }
-
-    /// 封面底部进度条: 半透明条 + 左端已播 + 右端总时长 + 进度线。
-    /// 600x600 小图, 只在秒/曲目变化时重绘, 其余推送复用缓存图。
-    private func applyProgressArtwork(elapsed: TimeInterval, duration: TimeInterval) {
-        #if os(iOS)
-        guard duration > 0, let base = baseArtworkImage else { return }
-        let key = "\(baseTrackKey ?? "")|\(Int(elapsed))|\(Int(duration))"
-        guard progressArtworkKey != key else { return }
-        progressArtworkKey = key
-        let image = Self.renderProgressCover(baseImage: base, elapsed: elapsed, duration: duration)
-        info[MPMediaItemPropertyArtwork] =
-            MPMediaItemArtwork(boundsSize: image.size) { _ in image }
-        #endif
-    }
-
-    #if os(iOS)
-    nonisolated static func renderProgressCover(baseImage: UIImage,
-                                                elapsed: TimeInterval,
-                                                duration: TimeInterval) -> UIImage {
-        let side: CGFloat = 600
-        let size = CGSize(width: side, height: side)
-        let format = UIGraphicsImageRendererFormat()
-        format.scale = 1.0
-        format.opaque = true
-        let renderer = UIGraphicsImageRenderer(size: size, format: format)
-        return renderer.image { ctx in
-            let rect = CGRect(origin: .zero, size: size)
-            let imgSize = baseImage.size
-            if imgSize.width > 0 && imgSize.height > 0 {
-                let scale = max(side / imgSize.width, side / imgSize.height)
-                let drawW = imgSize.width * scale
-                let drawH = imgSize.height * scale
-                baseImage.draw(in: CGRect(x: (side - drawW) / 2, y: (side - drawH) / 2,
-                                          width: drawW, height: drawH))
-            } else {
-                UIColor.black.setFill()
-                ctx.fill(rect)
-            }
-            // 底部半透明条
-            let barH: CGFloat = 72
-            let barRect = CGRect(x: 0, y: side - barH, width: side, height: barH)
-            UIColor.black.withAlphaComponent(0.55).setFill()
-            ctx.fill(barRect)
-            // 两端时间
-            let font = UIFont.monospacedDigitSystemFont(ofSize: 30, weight: .semibold)
-            let attrs: [NSAttributedString.Key: Any] = [
-                .font: font, .foregroundColor: UIColor.white,
-            ]
-            let left = codaClockText(elapsed) as NSString
-            let right = codaClockText(duration) as NSString
-            let pad: CGFloat = 24
-            let textY = side - barH + 8
-            left.draw(at: CGPoint(x: pad, y: textY), withAttributes: attrs)
-            let rightW = right.size(withAttributes: attrs).width
-            right.draw(at: CGPoint(x: side - pad - rightW, y: textY), withAttributes: attrs)
-            // 进度线
-            let trackY = side - 18
-            let trackRect = CGRect(x: pad, y: trackY, width: side - pad * 2, height: 7)
-            UIColor.white.withAlphaComponent(0.35).setFill()
-            UIBezierPath(roundedRect: trackRect, cornerRadius: 3.5).fill()
-            let frac = min(1, max(0, elapsed / duration))
-            if frac > 0 {
-                let fillRect = CGRect(x: pad, y: trackY,
-                                      width: (side - pad * 2) * CGFloat(frac), height: 7)
-                UIColor.white.setFill()
-                UIBezierPath(roundedRect: fillRect, cornerRadius: 3.5).fill()
-            }
-        }
-    }
-    #endif
-
-    private func startProgressTicker() {
-        guard progressTickTask == nil else { return }
-        progressTickTask = Task { @MainActor [weak self] in
-            while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(1))
-                guard let self, let player = self.player,
-                      player.isPlaying, !self.info.isEmpty else { break }
-                self.pushNowPlayingInfo()
-            }
-            self?.progressTickTask = nil
-        }
     }
 
     func forceRefresh(player: PlayerService) {'''),
