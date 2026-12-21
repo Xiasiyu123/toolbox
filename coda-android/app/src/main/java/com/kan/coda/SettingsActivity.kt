@@ -188,10 +188,10 @@ class SettingsActivity : Activity() {
             Store.str(this, "perfMode", "增强版")) {
             choose("性能省电与纯净原版", listOf("增强版", "纯净原版", "省电模式"),
                 Store.str(this, "perfMode", "增强版")) { Store.setStr(this, "perfMode", it) } })
-        sys.addView(row("🔄", "检查更新", "当前 ${Updater.CURRENT_VERSION}", last = true) {
+        sys.addView(row("🔄", "检查更新", "当前 ${Updater.currentVersion(this)}", last = true) {
             Updater.check(this, silent = false) })
         box.addView(sys)
-        box.addView(Ui.text(this, "Coda 安卓版 ${Updater.CURRENT_VERSION} · 设置样式与功能对齐 iOS 版",
+        box.addView(Ui.text(this, "Coda 安卓版 ${Updater.currentVersion(this)} · 设置样式与功能对齐 iOS 版",
             13f, Ui.SUB).apply { gravity = Gravity.CENTER
             setPadding(0, Ui.dp(this@SettingsActivity, 18), 0, 0) })
     }

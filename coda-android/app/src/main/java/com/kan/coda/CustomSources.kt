@@ -408,7 +408,7 @@ object CustomSources {
           throw new Error('不支持的模块: ' + name);
         };
         G.env = { getUserVariables: function(){ return {}; },
-                  os: 'android', appVersion: '2.2.0' };
+                  os: 'android', appVersion: '__APP_VERSION__' };
         G.__call = function(fn){ G.__done=false; G.__result=null; G.__error=null;
           Promise.resolve().then(fn).then(function(r){
             G.__result = JSON.stringify(r===undefined?null:r); G.__done=true;
@@ -422,7 +422,7 @@ object CustomSources {
         val engine = QuickJs.create()
         try {
             engine.set("__host", Host::class.java, HostImpl())
-            engine.evaluate(SHIM)
+            engine.evaluate(SHIM.replace("__APP_VERSION__", Updater.currentVersion(c)))
             fun header(key: String) =
                 Regex("@$key\\s+([^\\n\\r*]+)").find(code)?.groupValues?.get(1)?.trim() ?: ""
             engine.evaluate("lx.currentScriptInfo = { name: " + JSONObject.quote(header("name")) +

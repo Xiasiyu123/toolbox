@@ -19,17 +19,17 @@
   },
   "zhuigeman-tv": {
     "date": "2026-12-21",
-    "notes": "追个漫安卓 TV 版 1.0.6：更新弹窗规则统一：每天首次打开检查更新，只有有新版才弹窗显示更新内容，没更新不弹；弹窗带「立即更新/以后再说/不再提醒」，不再提醒只对当前版本有效，下个新版再弹。",
+    "notes": "追个漫安卓 TV 版 1.0.7：更新下载改多通道并行竞速（镜像+直连同时下、先完成用谁、校验完整性），进度显示最快通道速度。",
     "downloads": {
       "apk": "https://gh-proxy.com/https://github.com/Xiasiyu123/toolbox/releases/download/latest/zhuigeman-tv.apk"
     },
-    "versionCode": 7,
-    "versionName": "1.0.6"
+    "versionCode": 8,
+    "versionName": "1.0.7"
   },
   "coda-android": {
     "date": "2026-12-21",
-    "version": "2.2.1",
-    "notes": "Coda 安卓版 2.2.1：修复导入的自定义源用不了——宿主垫片全局变量与脚本 const 解构冲突（如 env）导致 LX 脚本一导入就报错，现已隔离；补齐 Buffer.toString、zlib、currentScriptInfo、请求超时，导入/取链失败显示具体原因。已导入的源不用重新导入，更新后即可用。",
+    "version": "2.2.2",
+    "notes": "Coda 安卓版 2.2.2：修复关于页版本号显示旧版（改从包内读取，与安装包一致）；更新下载改多通道并行竞速（镜像+直连同时下、先完成用谁、校验完整性），进度显示最快通道速度。",
     "downloads": {
       "apk": "https://gh-proxy.com/https://github.com/Xiasiyu123/toolbox/releases/download/latest/Coda-Android.apk"
     }

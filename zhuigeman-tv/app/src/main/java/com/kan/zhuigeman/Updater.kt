@@ -107,61 +107,94 @@ object Updater {
             setProgressStyle(ProgressDialog.STYLE_HORIZONTAL); max = 100
             setCancelable(false); show()
         }
-        pool.execute {
-            var lastErr = ""
-            for (u in urls) {
-                try {
-                    val file = File(act.cacheDir, "zhuigeman-tv-update.apk")
-                    val conn = (URL(u).openConnection() as HttpURLConnection).apply {
-                        connectTimeout = 10000; readTimeout = 30000
-                        instanceFollowRedirects = true
-                        setRequestProperty("User-Agent", "zhuigeman-tv")
-                    }
-                    if (conn.responseCode != 200) { lastErr = "HTTP ${conn.responseCode}"; continue }
-                    val total = conn.contentLengthLong
-                    val t0 = System.currentTimeMillis()
-                    var lastUi = 0L
-                    conn.inputStream.use { input ->
-                        file.outputStream().use { out ->
-                            val buf = ByteArray(64 * 1024); var done = 0L; var n: Int
-                            while (input.read(buf).also { n = it } > 0) {
-                                out.write(buf, 0, n); done += n
-                                val now = System.currentTimeMillis()
-                                if (now - lastUi > 200) {
-                                    lastUi = now
-                                    val pct = if (total > 0) (done * 100 / total).toInt() else 0
-                                    val mb = done / 1048576.0
-                                    val totalMb = total / 1048576.0
-                                    val speed = done / 1024.0 / maxOf(1L, now - t0) * 1000
-                                    act.runOnUiThread {
-                                        progress.progress = pct
-                                        progress.setMessage(
-                                            if (total > 0) "$pct% · %.1f/%.1f MB · %.0f KB/s".format(mb, totalMb, speed)
-                                            else "%.1f MB · %.0f KB/s".format(mb, speed))
+        // 多通道并行竞速：镜像+直连同时下，先完成且校验通过者胜，进度显示最快通道
+        Thread {
+            val winner = java.util.concurrent.atomic.AtomicReference<File?>(null)
+            val errors = java.util.Collections.synchronizedList(mutableListOf<String>())
+            val conns = java.util.Collections.synchronizedList(mutableListOf<HttpURLConnection>())
+            val stats = urls.map { longArrayOf(0L, -1L, System.currentTimeMillis()) }
+            val threads = urls.mapIndexed { i, u ->
+                Thread {
+                    try {
+                        val file = File(act.cacheDir, "zhuigeman-tv-update-$i.apk")
+                        val conn = (URL(u).openConnection() as HttpURLConnection).apply {
+                            connectTimeout = 10000; readTimeout = 30000
+                            instanceFollowRedirects = true
+                            setRequestProperty("User-Agent", "zhuigeman-tv")
+                        }
+                        conns.add(conn)
+                        if (conn.responseCode != 200) {
+                            errors.add("HTTP ${conn.responseCode}"); return@Thread
+                        }
+                        stats[i][1] = conn.contentLengthLong
+                        var lastUi = 0L
+                        conn.inputStream.use { input ->
+                            file.outputStream().use { out ->
+                                val buf = ByteArray(64 * 1024); var n: Int
+                                while (winner.get() == null &&
+                                    input.read(buf).also { n = it } > 0) {
+                                    out.write(buf, 0, n); stats[i][0] += n
+                                    val now = System.currentTimeMillis()
+                                    if (now - lastUi > 200) {
+                                        lastUi = now
+                                        val best = stats.maxByOrNull { it[0] } ?: stats[i]
+                                        val done = best[0]; val total = best[1]
+                                        val pct = if (total > 0) (done * 100 / total).toInt() else 0
+                                        val speed = done / 1024.0 /
+                                            maxOf(1L, now - best[2]) * 1000
+                                        act.runOnUiThread {
+                                            progress.progress = pct
+                                            progress.setMessage(
+                                                if (total > 0) "$pct% · %.1f/%.1f MB · %.0f KB/s"
+                                                    .format(done / 1048576.0, total / 1048576.0, speed)
+                                                else "%.1f MB · %.0f KB/s"
+                                                    .format(done / 1048576.0, speed))
+                                        }
                                     }
                                 }
                             }
                         }
+                        conn.disconnect()
+                        if (winner.get() != null) { file.delete(); return@Thread }
+                        val total = stats[i][1]
+                        val okSize = file.length() > 1024 * 1024 &&
+                            (total <= 0 || file.length() == total)
+                        val magic = ByteArray(2)
+                        val okMagic = try {
+                            file.inputStream().use { it.read(magic) == 2 &&
+                                magic[0] == 'P'.code.toByte() && magic[1] == 'K'.code.toByte() }
+                        } catch (e: Exception) { false }
+                        val info = if (okSize && okMagic)
+                            act.packageManager.getPackageArchiveInfo(file.absolutePath, 0)
+                        else null
+                        if (info != null && info.packageName == act.packageName) {
+                            if (winner.compareAndSet(null, file)) {
+                                conns.forEach { try { it.disconnect() } catch (e: Exception) {} }
+                            } else file.delete()
+                        } else { errors.add("校验失败"); file.delete() }
+                    } catch (e: Exception) {
+                        if (winner.get() == null) errors.add(e.message ?: "网络错误")
                     }
-                    if (file.length() < 1024 * 1024) { lastErr = "文件不完整"; continue }
-                    act.runOnUiThread {
-                        progress.dismiss()
-                        val uri = FileProvider.getUriForFile(
-                            act, act.packageName + ".fileprovider", file)
-                        act.startActivity(Intent(Intent.ACTION_VIEW).apply {
-                            setDataAndType(uri, "application/vnd.android.package-archive")
-                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or
-                                Intent.FLAG_ACTIVITY_NEW_TASK)
-                        })
-                    }
-                    return@execute
-                } catch (e: Exception) { lastErr = e.message ?: "网络错误" }
+                }.apply { start() }
             }
+            threads.forEach { it.join() }
             act.runOnUiThread {
                 progress.dismiss()
-                Toast.makeText(act, "下载失败：$lastErr，可到工具箱主页手动下载",
-                    Toast.LENGTH_LONG).show()
+                val file = winner.get()
+                if (file == null) {
+                    Toast.makeText(act,
+                        "下载失败：${errors.firstOrNull() ?: "网络错误"}，可到工具箱主页手动下载",
+                        Toast.LENGTH_LONG).show()
+                } else {
+                    val uri = FileProvider.getUriForFile(
+                        act, act.packageName + ".fileprovider", file)
+                    act.startActivity(Intent(Intent.ACTION_VIEW).apply {
+                        setDataAndType(uri, "application/vnd.android.package-archive")
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                            Intent.FLAG_ACTIVITY_NEW_TASK)
+                    })
+                }
             }
-        }
+        }.start()
     }
 }
