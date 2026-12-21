@@ -28,8 +28,8 @@
   },
   "coda-android": {
     "date": "2026-12-21",
-    "version": "2.2.0",
-    "notes": "Coda 安卓版 2.2.0（借鉴松果 SONG 思路、自己实现）：搜索可自由切源（全部/酷我/网易云/QQ/汽水/Spotify/插件）；新增打开应用自动播放开关（设置里，默认关）；播放页/长按歌曲可保存高清封面到相册；新增桌面小组件 4x2 播放卡（长按桌面添加）；逐字歌词高亮；每日推荐改相纸歌片、双击收藏；听歌报告升级为时光藏馆（近5周封面日历墙+聆听分钟）；包体积压缩优化。",
+    "version": "2.2.1",
+    "notes": "Coda 安卓版 2.2.1：修复导入的自定义源用不了——宿主垫片全局变量与脚本 const 解构冲突（如 env）导致 LX 脚本一导入就报错，现已隔离；补齐 Buffer.toString、zlib、currentScriptInfo、请求超时，导入/取链失败显示具体原因。已导入的源不用重新导入，更新后即可用。",
     "downloads": {
       "apk": "https://gh-proxy.com/https://github.com/Xiasiyu123/toolbox/releases/download/latest/Coda-Android.apk"
     }

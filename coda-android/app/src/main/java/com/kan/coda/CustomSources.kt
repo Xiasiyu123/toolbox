@@ -116,7 +116,9 @@ object CustomSources {
         }
         val info = CustomSourceInfo(id, name, author, version, desc, type, true, latency, platforms, file)
         save(c, list(c).filter { it.id != id } + info)
-        return name + if (platforms.startsWith("加载失败")) "（$platforms）" else ""
+        return name + if (platforms.startsWith("加载失败"))
+            "（⚠ $platforms，已保存但暂不可用）"
+            else if (platforms.isNotEmpty()) "（支持 $platforms）" else ""
     }
 
     fun importFromUrl(c: Context, url: String): String {
@@ -142,11 +144,20 @@ object CustomSources {
     }
 
     private fun probe(c: Context, file: File, type: String): String {
-        val json = runJs(c, file, "__call(function(){ return {lx: __lxSources, mf: __mfPlatform}; });")
+        val json = runJs(c, file,
+            "__call(function(){ return {lx: __lxSources, mf: __mfPlatform," +
+            " handler: typeof __lxHandler === 'function'}; });")
         val o = JSONObject(json)
         val mf = o.optString("mf")
-        if (mf.isNotEmpty()) return mf
-        val lx = o.optJSONObject("lx") ?: return ""
+        if (type == "musicfree") {
+            if (mf.isEmpty()) throw Exception("MusicFree 插件未声明 platform")
+            return mf
+        }
+        val lx = o.optJSONObject("lx")
+        if (lx == null || lx.length() == 0)
+            throw Exception("脚本未发送 inited 事件（初始化失败）")
+        if (!o.optBoolean("handler"))
+            throw Exception("脚本未注册 request 处理器（lx.on）")
         return lx.keys().asSequence().joinToString(" / ") { k ->
             when (k) { "kw" -> "酷我"; "wy" -> "网易云"; "tx" -> "QQ"; "kg" -> "酷狗"
                 "mg" -> "咪咕"; "qs" -> "汽水"; else -> k }
@@ -155,7 +166,8 @@ object CustomSources {
 
     // ---------- JS 宿主 ----------
     interface Host {
-        fun fetch(url: String, method: String, headersJson: String, body: String): String
+        fun fetch(url: String, method: String, headersJson: String, body: String, timeoutMs: Int): String
+        fun zlib(dataB64: String, mode: String): String
         fun md5(text: String): String
         fun aes(dataB64: String, keyB64: String, ivB64: String, mode: String): String
         fun rsa(dataB64: String, publicKey: String): String
@@ -163,10 +175,11 @@ object CustomSources {
     }
 
     private class HostImpl : Host {
-        override fun fetch(url: String, method: String, headersJson: String, body: String): String {
+        override fun fetch(url: String, method: String, headersJson: String, body: String, timeoutMs: Int): String {
             return try {
                 val conn = URL(url).openConnection() as HttpURLConnection
-                conn.connectTimeout = 15000; conn.readTimeout = 15000
+                val t = timeoutMs.coerceIn(1000, 60000)
+                conn.connectTimeout = t; conn.readTimeout = t
                 conn.requestMethod = method.ifEmpty { "GET" }.uppercase()
                 conn.setRequestProperty("User-Agent",
                     "Mozilla/5.0 (Windows NT 10.0; WOW64) AppleWebKit/537.36 Chrome/69.0.3497.100 Safari/537.36")
@@ -219,70 +232,110 @@ object CustomSources {
             return Base64.encodeToString(
                 cipher.doFinal(Base64.decode(dataB64, Base64.DEFAULT)), Base64.NO_WRAP)
         }
+        override fun zlib(dataB64: String, mode: String): String {
+            val data = Base64.decode(dataB64, Base64.DEFAULT)
+            val out = java.io.ByteArrayOutputStream()
+            if (mode == "deflate") {
+                val d = java.util.zip.Deflater()
+                d.setInput(data); d.finish()
+                val buf = ByteArray(8192)
+                while (!d.finished()) out.write(buf, 0, d.deflate(buf))
+                d.end()
+            } else {
+                val inf = java.util.zip.Inflater()
+                inf.setInput(data)
+                val buf = ByteArray(8192)
+                while (!inf.finished()) {
+                    val n = inf.inflate(buf)
+                    if (n == 0) break
+                    out.write(buf, 0, n)
+                }
+                inf.end()
+            }
+            return Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
+        }
         override fun log(msg: String) { android.util.Log.i("CodaCustomSource", msg) }
     }
 
     private val SHIM = """
-        var module = { exports: {} }; var exports = module.exports;
-        var console = { log: function(m){ __host.log(String(m)); },
+        (function(){
+        var G = globalThis;
+        G.__done = false; G.__result = null; G.__error = null;
+        G.__lxSources = {}; G.__mfPlatform = ''; G.__lxHandler = null;
+        G.module = { exports: {} }; G.exports = G.module.exports;
+        G.console = { log: function(m){ __host.log(String(m)); },
           warn: function(m){ __host.log(String(m)); }, error: function(m){ __host.log(String(m)); } };
-        var __timers = [];
-        function setTimeout(fn, ms){ __timers.push(fn); return __timers.length; }
-        function setInterval(fn, ms){ return 0; }
-        function clearTimeout(id){} function clearInterval(id){}
-        function __fireTimers(){ var t = __timers; __timers = []; t.forEach(function(f){ try{f();}catch(e){} }); }
-        var __B64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
-        function __b64enc(bytes){ var out=''; for(var i=0;i<bytes.length;i+=3){
+        var timers = [];
+        G.setTimeout = function(fn, ms){ timers.push(fn); return timers.length; };
+        G.setInterval = function(fn, ms){ return 0; };
+        G.clearTimeout = function(id){}; G.clearInterval = function(id){};
+        G.__fireTimers = function(){ var t = timers; timers = [];
+          t.forEach(function(f){ try{f();}catch(e){} }); };
+        var B64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+        function b64enc(bytes){ var out=''; for(var i=0;i<bytes.length;i+=3){
           var n=(bytes[i]<<16)|((bytes[i+1]||0)<<8)|(bytes[i+2]||0);
-          out+=__B64[(n>>18)&63]+__B64[(n>>12)&63];
-          out+= i+1<bytes.length ? __B64[(n>>6)&63] : '=';
-          out+= i+2<bytes.length ? __B64[n&63] : '='; } return out; }
-        function __b64dec(text){ var clean=String(text).replace(/[^A-Za-z0-9+/_-]/g,'')
+          out+=B64[(n>>18)&63]+B64[(n>>12)&63];
+          out+= i+1<bytes.length ? B64[(n>>6)&63] : '=';
+          out+= i+2<bytes.length ? B64[n&63] : '='; } return out; }
+        function b64dec(text){ var clean=String(text).replace(/[^A-Za-z0-9+/_-]/g,'')
             .replace(/-/g,'+').replace(/_/g,'/'); var bytes=[],buf=0,bits=0;
-          for(var i=0;i<clean.length;i++){ buf=(buf<<6)|__B64.indexOf(clean[i]); bits+=6;
-            if(bits>=8){ bits-=8; bytes.push((buf>>bits)&255); } } return new Uint8Array(bytes); }
-        function __utf8(text){ var bytes=[]; var s=unescape(encodeURIComponent(String(text)));
+          for(var i=0;i<clean.length;i++){ var v=B64.indexOf(clean[i]); if(v<0) continue;
+            buf=(buf<<6)|v; bits+=6;
+            if(bits>=8){ bits-=8; bytes.push((buf>>bits)&255); } } return bytes; }
+        function utf8(text){ var bytes=[]; var s=unescape(encodeURIComponent(String(text)));
           for(var i=0;i<s.length;i++) bytes.push(s.charCodeAt(i)); return bytes; }
-        function __toBytes(d){ if(typeof d==='string') return __utf8(d);
+        function toBytes(d){ if(typeof d==='string') return utf8(d);
           if(Array.isArray(d)||ArrayBuffer.isView(d)) return Array.from(d);
-          if(d instanceof ArrayBuffer) return Array.from(new Uint8Array(d)); return __utf8(String(d)); }
-        function __fromBytes(bytes){ var s=''; bytes.forEach(function(b){ s+=String.fromCharCode(b); });
+          if(d instanceof ArrayBuffer) return Array.from(new Uint8Array(d));
+          return utf8(String(d)); }
+        function fromBytes(bytes){ var s=''; bytes.forEach(function(b){ s+=String.fromCharCode(b); });
           try { return decodeURIComponent(escape(s)); } catch(e){ return s; } }
-        var __buffer = {
+        function bufString(bytes, format){
+          if(format==='hex') return bytes.map(function(b){
+            return ('0'+b.toString(16)).slice(-2); }).join('');
+          if(format==='base64') return b64enc(bytes);
+          if(format==='binary'||format==='latin1')
+            return bytes.map(function(b){ return String.fromCharCode(b); }).join('');
+          return fromBytes(bytes); }
+        function makeBuf(bytes){
+          var u = new Uint8Array(bytes);
+          u.toString = function(format){ return bufString(Array.from(u), format); };
+          return u; }
+        var buffer = {
           from: function(input, encoding){
             if(typeof input==='string'){
-              if(encoding==='base64') return __b64dec(input);
-              if(encoding==='hex'){ var a=[]; for(var i=0;i<input.length;i+=2)
-                a.push(parseInt(input.substr(i,2),16)); return new Uint8Array(a); }
+              if(encoding==='base64') return makeBuf(b64dec(input));
+              if(encoding==='hex'){ var a=[]; for(var i=0;i+1<input.length;i+=2)
+                a.push(parseInt(input.substr(i,2),16)); return makeBuf(a); }
               if(encoding==='binary'||encoding==='latin1'){ var b=[];
                 for(var j=0;j<input.length;j++) b.push(input.charCodeAt(j)&255);
-                return new Uint8Array(b); }
-              return new Uint8Array(__utf8(input));
+                return makeBuf(b); }
+              return makeBuf(utf8(input));
             }
-            if(Array.isArray(input)||ArrayBuffer.isView(input)) return new Uint8Array(input);
-            if(input instanceof ArrayBuffer) return new Uint8Array(input);
-            return new Uint8Array(0);
+            return makeBuf(toBytes(input));
           },
-          bufToString: function(buf, format){ var bytes=__toBytes(buf);
-            if(format==='hex') return bytes.map(function(b){
-              return ('0'+b.toString(16)).slice(-2); }).join('');
-            if(format==='base64') return __b64enc(bytes);
-            if(format==='binary'||format==='latin1')
-              return bytes.map(function(b){ return String.fromCharCode(b); }).join('');
-            return __fromBytes(bytes); }
+          bufToString: function(buf, format){ return bufString(toBytes(buf), format); },
+          alloc: function(size){ return makeBuf(new Array(size).fill(0)); },
+          concat: function(list){ var out=[];
+            list.forEach(function(b){ out=out.concat(toBytes(b)); }); return makeBuf(out); },
+          isBuffer: function(b){ return ArrayBuffer.isView(b); }
         };
-        var __crypto = {
-          md5: function(t){ return __host.md5(String(t)); },
-          randomBytes: function(size){ var b=new Uint8Array(size);
-            for(var i=0;i<size;i++) b[i]=Math.floor(Math.random()*256); return b; },
-          aesEncrypt: function(buffer, mode, key, iv){
-            var r = __host.aes(__b64enc(__toBytes(buffer)), __b64enc(__toBytes(key)),
-              iv==null?'':__b64enc(__toBytes(iv)), String(mode));
-            return __b64dec(r); },
-          rsaEncrypt: function(buffer, publicKey){
-            return __b64dec(__host.rsa(__b64enc(__toBytes(buffer)), String(publicKey))); }
+        var crypto = {
+          md5: function(t){ return __host.md5(typeof t==='string' ? t : fromBytes(toBytes(t))); },
+          randomBytes: function(size){ var b=[];
+            for(var i=0;i<size;i++) b.push(Math.floor(Math.random()*256)); return makeBuf(b); },
+          aesEncrypt: function(data, mode, key, iv){
+            var r = __host.aes(b64enc(toBytes(data)), b64enc(toBytes(key)),
+              iv==null?'':b64enc(toBytes(iv)), String(mode));
+            return makeBuf(b64dec(r)); },
+          rsaEncrypt: function(data, publicKey){
+            return makeBuf(b64dec(__host.rsa(b64enc(toBytes(data)), String(publicKey)))); }
         };
-        function __http(url, options){
+        var zlib = {
+          inflate: function(data){ return makeBuf(b64dec(__host.zlib(b64enc(toBytes(data)), 'inflate'))); },
+          deflate: function(data){ return makeBuf(b64dec(__host.zlib(b64enc(toBytes(data)), 'deflate'))); }
+        };
+        function http(url, options){
           options = options || {};
           var method = (options.method || 'get').toUpperCase();
           var body = '';
@@ -293,44 +346,51 @@ object CustomSources {
             options.headers = options.headers || {};
             if(!options.headers['Content-Type'])
               options.headers['Content-Type']='application/x-www-form-urlencoded'; }
+          else if(options.formData){ body = Object.keys(options.formData).map(function(k){
+              return encodeURIComponent(k)+'='+encodeURIComponent(options.formData[k]); }).join('&');
+            options.headers = options.headers || {};
+            if(!options.headers['Content-Type'])
+              options.headers['Content-Type']='application/x-www-form-urlencoded'; }
           else if(options.data != null) body = typeof options.data==='string' ?
             options.data : JSON.stringify(options.data);
+          var timeout = options.timeout ? Math.round(options.timeout) : 15000;
           var r = JSON.parse(__host.fetch(String(url), method,
-            JSON.stringify(options.headers || {}), body));
+            JSON.stringify(options.headers || {}), body, timeout));
           if(r.error) throw new Error(r.error);
           var respBody = r.body;
           try { respBody = JSON.parse(r.body); } catch(e) {}
-          if(options.binary) respBody = __b64dec(r.bodyBase64 || '');
+          if(options.binary) respBody = makeBuf(b64dec(r.bodyBase64 || ''));
           return { statusCode: r.statusCode, status: r.statusCode,
                    headers: r.headers || {}, body: respBody, data: respBody };
         }
-        var __lxHandler = null, __lxSources = {}, __mfPlatform = '';
-        var lx = {
+        G.lx = {
           EVENT_NAMES: { request: 'request', inited: 'inited', updateAlert: 'updateAlert' },
           request: function(url, options, callback){
             if(typeof options==='function'){ callback=options; options={}; }
-            try { var resp = __http(url, options); callback(null, resp, resp.body); }
+            try { var resp = http(url, options); callback(null, resp, resp.body); }
             catch(e){ callback(e, null, null); }
             return function(){};
           },
           on: function(eventName, handler){
-            if(eventName==='request') __lxHandler = handler;
+            if(eventName==='request') G.__lxHandler = handler;
             return Promise.resolve(); },
           send: function(eventName, data){
-            if(eventName==='inited' && data && data.sources) __lxSources = data.sources;
+            if(eventName==='inited' && data && data.sources) G.__lxSources = data.sources;
+            if(eventName==='updateAlert' && data)
+              __host.log('updateAlert: ' + (data.log || ''));
             return Promise.resolve(); },
-          utils: { crypto: __crypto, buffer: __buffer },
+          utils: { crypto: crypto, buffer: buffer, zlib: zlib },
           currentScriptInfo: { name: '', description: '', version: '', author: '',
             homepage: '', rawScript: '' },
           version: '2.0.0', env: 'mobile'
         };
-        function require(name){
+        G.require = function(name){
           if(name==='axios'){
-            var ax = function(cfg){ return Promise.resolve(__http(cfg.url, cfg)); };
+            var ax = function(cfg){ return Promise.resolve(http(cfg.url, cfg)); };
             ax.get = function(url, cfg){ cfg=cfg||{}; cfg.method='get';
-              return Promise.resolve(__http(url, cfg)); };
+              return Promise.resolve(http(url, cfg)); };
             ax.post = function(url, data, cfg){ cfg=cfg||{}; cfg.method='post'; cfg.data=data;
-              return Promise.resolve(__http(url, cfg)); };
+              return Promise.resolve(http(url, cfg)); };
             ax.create = function(){ return ax; };
             ax.defaults = { headers: {} };
             return ax;
@@ -346,14 +406,15 @@ object CustomSources {
             .replace(/&quot;/g,'"').replace(/&#39;/g,"'"); } };
           if(name==='dayjs') return function(){ return { format: function(){ return ''; } }; };
           throw new Error('不支持的模块: ' + name);
-        }
-        var env = { getUserVariables: function(){ return {}; },
-                    os: 'android', appVersion: '2.0.0' };
-        var __result = null, __error = null, __done = false;
-        function __call(fn){ __done=false; __result=null; __error=null;
+        };
+        G.env = { getUserVariables: function(){ return {}; },
+                  os: 'android', appVersion: '2.2.0' };
+        G.__call = function(fn){ G.__done=false; G.__result=null; G.__error=null;
           Promise.resolve().then(fn).then(function(r){
-            __result = JSON.stringify(r===undefined?null:r); __done=true;
-          }).catch(function(e){ __error=String(e&&e.message||e); __done=true; }); }
+            G.__result = JSON.stringify(r===undefined?null:r); G.__done=true;
+          }).catch(function(e){
+            G.__error=String(e&&e.message||e); G.__done=true; }); };
+        })();
     """.trimIndent()
 
     private fun runJs(c: Context, file: File, callJs: String): String {
@@ -362,6 +423,14 @@ object CustomSources {
         try {
             engine.set("__host", Host::class.java, HostImpl())
             engine.evaluate(SHIM)
+            fun header(key: String) =
+                Regex("@$key\\s+([^\\n\\r*]+)").find(code)?.groupValues?.get(1)?.trim() ?: ""
+            engine.evaluate("lx.currentScriptInfo = { name: " + JSONObject.quote(header("name")) +
+                ", description: " + JSONObject.quote(header("description")) +
+                ", version: " + JSONObject.quote(header("version")) +
+                ", author: " + JSONObject.quote(header("author")) +
+                ", homepage: " + JSONObject.quote(header("homepage")) +
+                ", rawScript: " + JSONObject.quote(code) + " };")
             engine.evaluate(code)
             engine.evaluate("__mfPlatform = (module.exports && module.exports.platform) || '';")
             engine.evaluate("__fireTimers();")
@@ -375,6 +444,8 @@ object CustomSources {
                 if (done) break
                 Thread.sleep(30)
             }
+            val done = engine.evaluate("__done") as? Boolean ?: false
+            if (!done) throw Exception("脚本执行超时（25 秒无响应）")
             val err = engine.evaluate("__error") as? String
             if (!err.isNullOrEmpty()) throw Exception(err)
             return engine.evaluate("__result") as? String ?: "null"
@@ -473,10 +544,18 @@ object CustomSources {
     }
 
     private fun playLx(c: Context, s: CustomSourceInfo, song: Song, quality: String): String {
+        val mediaMid = if (song.source == "qq" && song.extra.isNotEmpty() &&
+            !song.extra.startsWith("{")) song.extra else ""
+        val meta = JSONObject().put("songId", song.id).put("hash", song.id)
+            .put("songmid", song.id).put("strMediaMid", mediaMid)
+            .put("albumName", song.album).put("picUrl", song.cover)
+            .put("qualitys", JSONObject().put("128k", JSONObject()).put("320k", JSONObject())
+                .put("flac", JSONObject()).put("flac24bit", JSONObject()))
         val info = JSONObject()
             .put("name", song.name).put("singer", song.artist)
             .put("albumName", song.album).put("img", song.cover)
             .put("songmid", song.id).put("hash", song.id).put("id", song.id)
+            .put("strMediaMid", mediaMid).put("meta", meta)
             .put("source", platformKey(song.source))
             .put("interval", "").put("types", JSONArray()
                 .put(JSONObject().put("type", "128k"))
