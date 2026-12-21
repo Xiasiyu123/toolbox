@@ -84,6 +84,10 @@ class PlaybackService : MediaSessionService() {
             }, android.content.IntentFilter("android.bluetooth.device.action.ACL_CONNECTED"))
         } catch (e: Exception) { }
         player.addListener(object : Player.Listener {
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                // 桌面小组件状态同步
+                CodaWidgetState.save(this@PlaybackService, Queue.current, isPlaying)
+            }
             override fun onPlaybackStateChanged(state: Int) {
                 if (state == Player.STATE_ENDED) playAt(Queue.index + 1)
                 if (state == Player.STATE_READY) { consecutiveFails = 0; Queue.status = "" }
@@ -132,6 +136,7 @@ class PlaybackService : MediaSessionService() {
         Queue.status = "加载中…"
         if (Queue.eqDirty) { Queue.eqDirty = false; applyEq() }
         Store.addHistory(this, song); Library.bumpPlayCount(this, song)
+        CodaWidgetState.save(this, song, true)
         Thread {
             try {
                 val cached = java.io.File(java.io.File(cacheDir, "music"),
@@ -190,10 +195,19 @@ class PlaybackService : MediaSessionService() {
         }
     }
 
+    private var listenTicks = 0
     private fun startAutoMixMonitor() {
         fadeHandler.post(object : Runnable {
             override fun run() {
                 try {
+                    // 真实聆听计时：播放中每 500ms 一 tick，满 10 秒落盘（时光藏馆用）
+                    if (player.isPlaying) {
+                        listenTicks++
+                        if (listenTicks >= 20) {
+                            listenTicks = 0
+                            Library.addListenSeconds(this@PlaybackService, 10)
+                        }
+                    }
                     if (Store.bool(this@PlaybackService, "automix") && player.isPlaying &&
                         player.duration > 0) {
                         val remain = player.duration - player.currentPosition

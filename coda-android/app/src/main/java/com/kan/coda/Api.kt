@@ -177,6 +177,28 @@ object Api {
         return if (customFirst) customSongs + pluginSongs + merged else merged + customSongs + pluginSongs
     }
 
+    /**
+     * 搜索自由切源：只搜指定源（灵感来自松果 SONG 的搜索切源，自己实现）。
+     * source: kuwo/netease/qq/qishui/spotify/plugin（插件+自定义源）。
+     * 未登录的源会抛错，由界面如实提示，不偷偷混入其他源结果。
+     */
+    fun searchSource(keyword: String, source: String): List<Song> = when (source) {
+        "kuwo" -> searchKuwo(keyword)
+        "netease" -> searchNetease(keyword)
+        "qq" -> searchQQ(keyword)
+        "qishui" -> searchQishui(keyword)
+        "spotify" -> searchSpotify(keyword)
+        "plugin" -> {
+            val ctx = appContext ?: throw Exception("插件源未就绪")
+            val custom = try { CustomSources.search(ctx, keyword) } catch (e: Exception) { emptyList() }
+            val plugin = try { Plugins.search(ctx, keyword) } catch (e: Exception) { emptyList() }
+            if (custom.isEmpty() && plugin.isEmpty())
+                throw Exception("没有可用的插件/自定义源，或该源没搜到")
+            custom + plugin
+        }
+        else -> search(keyword)
+    }
+
     // ---------- QQ 音乐（登录 Cookie 走 vkey 取播放链接，成熟开源写法） ----------
     private fun qqMusicu(body: JSONObject): JSONObject {
         val cookie = cookieOf("qq")

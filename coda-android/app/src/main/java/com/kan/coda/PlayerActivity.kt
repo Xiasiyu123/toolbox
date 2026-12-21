@@ -47,8 +47,9 @@ class PlayerActivity : Activity() {
     private lateinit var chromeBar: View
     private var hideAt = 0L
 
+    private var lastSungChars = -1
     private val ticker = object : Runnable {
-        override fun run() { updateProgress(); main.postDelayed(this, 500) }
+        override fun run() { updateProgress(); main.postDelayed(this, 200) }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -173,6 +174,11 @@ class PlayerActivity : Activity() {
             val s = Queue.current ?: return@action
             Toast.makeText(this, "开始下载…", Toast.LENGTH_SHORT).show()
             Downloader.download(this, s) { _, msg ->
+                Toast.makeText(this, msg, Toast.LENGTH_LONG).show() }
+        })
+        bar.addView(action("image", "封面") {
+            val s = Queue.current ?: return@action
+            CoverSaver.save(this, s) { _, msg ->
                 Toast.makeText(this, msg, Toast.LENGTH_LONG).show() }
         })
         bar.addView(action("list", "队列") { showQueue() })
@@ -376,15 +382,17 @@ class PlayerActivity : Activity() {
         if (!seeking && dur > 0) seek.progress = (pos * 1000 / dur).toInt()
         elapsedLabel.text = fmt(pos)
         remainLabel.text = "-" + fmt((dur - pos).coerceAtLeast(0))
-        if (lyrics.isNotEmpty()) {
+        if (lyrics.isNotEmpty() && lyricViews.isNotEmpty()) {
             var idx = lyrics.indexOfLast { it.first <= pos }
             if (idx < 0) idx = 0
-            if (idx != currentLine && lyricViews.isNotEmpty()) {
+            if (idx != currentLine) {
                 val size = Store.int(this, "lyricSize", 17).toFloat()
                 lyricViews.getOrNull(currentLine)?.apply {
+                    text = lyrics.getOrNull(currentLine)?.second ?: text
                     setTextColor(if (immersive) Color.argb(170, 255, 255, 255) else Ui.SUB)
                     textSize = size }
                 currentLine = idx
+                lastSungChars = -1
                 lyricViews.getOrNull(idx)?.let { v ->
                     v.setTextColor(if (immersive) Color.WHITE else Ui.TEXT)
                     v.textSize = if (immersive) size + 9f
@@ -392,6 +400,28 @@ class PlayerActivity : Activity() {
                     lyricScroll.post {
                         lyricScroll.smoothScrollTo(0,
                             (v.top - lyricScroll.height / 3).coerceAtLeast(0)) }
+                }
+            }
+            // 逐字歌词（灵感来自松果 SONG，自己实现）：当前行按行时长均分，
+            // 已唱到的字染强调色；无逐字时间轴的音源用此近似，如实标注。
+            if (Store.bool(this, "wordLyrics", true)) {
+                val lineStart = lyrics[idx].first
+                val lineEnd = lyrics.getOrNull(idx + 1)?.first
+                    ?: if (dur > lineStart) dur else lineStart + 4000
+                val text = lyrics[idx].second
+                val ratio = if (lineEnd > lineStart)
+                    ((pos - lineStart).toFloat() / (lineEnd - lineStart)).coerceIn(0f, 1f)
+                    else 1f
+                val sung = (ratio * text.length).toInt().coerceIn(0, text.length)
+                if (sung != lastSungChars) {
+                    lastSungChars = sung
+                    lyricViews.getOrNull(idx)?.let { v ->
+                        val span = android.text.SpannableString(text)
+                        if (sung > 0) span.setSpan(
+                            android.text.style.ForegroundColorSpan(Ui.ACCENT),
+                            0, sung, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                        v.text = span
+                    }
                 }
             }
         }

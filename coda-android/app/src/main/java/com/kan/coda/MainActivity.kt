@@ -39,6 +39,10 @@ class MainActivity : Activity() {
     private val main = Handler(Looper.getMainLooper())
     private var tab = "home"
     private val charts = listOf("飙升榜" to 93, "热歌榜" to 16, "新歌榜" to 17, "抖音热歌" to 158)
+    // 搜索自由切源：all=聚合，其余只搜该源
+    private var searchSource = "all"
+    private var lastKeyword = ""
+    companion object { private var autoPlayedThisProcess = false }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -179,6 +183,18 @@ class MainActivity : Activity() {
         switchTab("home")
         connectController()
         if (Store.bool(this, "autoUpdate", true)) Updater.check(this, silent = true)
+        // 打开应用自动播放（设置开关，默认关）：冷启动续播上次歌曲
+        if (!autoPlayedThisProcess && Store.bool(this, "autoPlayOnLaunch") &&
+            Queue.current == null) {
+            val history = Store.history(this)
+            if (history.isNotEmpty()) {
+                autoPlayedThisProcess = true
+                Queue.songs = history; Queue.status = "加载中…"
+                startService(Intent(this, PlaybackService::class.java))
+                playViaService(0)
+                Toast.makeText(this, "自动播放：${history[0].name}", Toast.LENGTH_SHORT).show()
+            }
+        }
     }
 
     private fun switchTab(key: String) {
@@ -206,14 +222,15 @@ class MainActivity : Activity() {
         val chart = charts[day % charts.size]
         subtitleView.text = "每日推荐 · ${chart.first}"
         val cached = Store.cachedSongs(this, "chart" + chart.second)
-        if (cached.isNotEmpty()) showSongs(cached, "", header = homeHeader(chart)) else showLoading()
+        if (cached.isNotEmpty()) showSongs(cached, "",
+            header = homeHeader(chart, dailySong = cached.firstOrNull())) else showLoading()
         thread {
             try {
                 val songs = Api.chart(chart.second)
                 Store.cacheSongs(this, "chart" + chart.second, songs)
                 val playlists = try { Api.myPlaylists() } catch (e: Exception) { emptyList() }
                 main.post { if (tab == "home") showSongs(songs, "加载失败，检查网络后重试",
-                    header = homeHeader(chart, playlists)) }
+                    header = homeHeader(chart, playlists, songs.firstOrNull())) }
             } catch (e: Exception) {
                 main.post { if (tab == "home" && cached.isEmpty())
                     showSongs(emptyList(), "加载失败：${e.message}", header = homeHeader(chart)) }
@@ -222,28 +239,76 @@ class MainActivity : Activity() {
     }
 
     private fun homeHeader(chart: Pair<String, Int>,
-                           playlists: List<Pair<String, String>> = emptyList()): View {
+                           playlists: List<Pair<String, String>> = emptyList(),
+                           dailySong: Song? = null): View {
         val box = Ui.col(this).apply { layoutParams = RecyclerView.LayoutParams(-1, -2) }
-        // 每日推荐大卡（iOS FeaturedCard 风格）
+        // 每日推荐相纸歌片（灵感来自松果 SONG 相纸样式，自己实现）：
+        // 3:4 白边相纸 + 封面 + 手写感题字，双击收藏今日歌曲，单击进榜单
         val card = Ui.row(this).apply {
-            background = android.graphics.drawable.GradientDrawable(
-                android.graphics.drawable.GradientDrawable.Orientation.TL_BR,
-                intArrayOf(Color.parseColor("#FA2D48"), Color.parseColor("#FC5C7D"),
-                    Color.parseColor("#8E2DE2")))
-            (background as android.graphics.drawable.GradientDrawable).cornerRadius =
-                Ui.dp(this@MainActivity, 20).toFloat()
-            setPadding(Ui.dp(this@MainActivity, 20), Ui.dp(this@MainActivity, 20),
-                Ui.dp(this@MainActivity, 20), Ui.dp(this@MainActivity, 20))
+            background = Ui.liquidGlass(this@MainActivity, 20)
+            elevation = Ui.dp(this@MainActivity, 6).toFloat()
+            setPadding(Ui.dp(this@MainActivity, 16), Ui.dp(this@MainActivity, 16),
+                Ui.dp(this@MainActivity, 16), Ui.dp(this@MainActivity, 16))
             layoutParams = LinearLayout.LayoutParams(-1, -2)
                 .apply { bottomMargin = Ui.dp(this@MainActivity, 14) }
-            setOnClickListener { loadChart(chart) }
         }
-        val ct = Ui.col(this).apply { layoutParams = LinearLayout.LayoutParams(0, -2, 1f) }
-        ct.addView(Ui.text(this, "每日推荐", 22f, Color.WHITE, true))
-        ct.addView(Ui.text(this, "${chart.first} · 为你精选", 14f, Color.argb(220, 255, 255, 255)))
+        val paper = Ui.col(this).apply {
+            background = Ui.rounded(Color.WHITE, 6, this@MainActivity)
+            elevation = Ui.dp(this@MainActivity, 8).toFloat()
+            setPadding(Ui.dp(this@MainActivity, 8), Ui.dp(this@MainActivity, 8),
+                Ui.dp(this@MainActivity, 8), Ui.dp(this@MainActivity, 6))
+            layoutParams = LinearLayout.LayoutParams(
+                Ui.dp(this@MainActivity, 132), Ui.dp(this@MainActivity, 176)) // 3:4
+        }
+        val photo = ImageView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(-1, 0, 1f)
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            background = Ui.rounded(Color.parseColor("#E5E5EA"), 4, this@MainActivity)
+            clipToOutline = true
+        }
+        if (dailySong != null) Ui.loadCover(photo, dailySong.cover)
+        paper.addView(photo)
+        val caption = Ui.text(this,
+            dailySong?.let { "${it.name} · ${it.artist}" } ?: "今日精选",
+            12f, Color.parseColor("#3A3A3C"), true).apply {
+            gravity = Gravity.CENTER
+            setPadding(0, Ui.dp(this@MainActivity, 6), 0, Ui.dp(this@MainActivity, 2)) }
+        paper.addView(caption)
+        card.addView(paper)
+        val ct = Ui.col(this).apply { layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+            .apply { leftMargin = Ui.dp(this@MainActivity, 16) } }
+        ct.addView(Ui.text(this, "每日推荐", 22f, Ui.TEXT, true))
+        ct.addView(Ui.text(this, "${chart.first} · 为你精选", 14f, Ui.SUB).apply {
+            setPadding(0, Ui.dp(this@MainActivity, 4), 0, 0) })
+        val favTip = Ui.text(this,
+            if (dailySong != null && Store.isFavorite(this, dailySong))
+                "♥ 已收藏今日歌曲" else "双击相纸收藏今日歌曲", 13f, Ui.ACCENT).apply {
+            setPadding(0, Ui.dp(this@MainActivity, 10), 0, 0) }
+        ct.addView(favTip)
         card.addView(ct)
-        card.addView(IconView(this, "play", Color.WHITE).apply {
+        card.addView(IconView(this, "play", Ui.ACCENT).apply {
             layoutParams = LinearLayout.LayoutParams(Ui.dp(this@MainActivity, 40), Ui.dp(this@MainActivity, 40)) })
+        val gesture = android.view.GestureDetector(this,
+            object : android.view.GestureDetector.SimpleOnGestureListener() {
+                override fun onSingleTapConfirmed(e: android.view.MotionEvent): Boolean {
+                    loadChart(chart); return true
+                }
+                override fun onDoubleTap(e: android.view.MotionEvent): Boolean {
+                    val s = dailySong
+                    if (s == null) {
+                        Toast.makeText(this@MainActivity, "今日歌曲还没加载出来",
+                            Toast.LENGTH_SHORT).show()
+                    } else {
+                        val fav = Store.toggleFavorite(this@MainActivity, s)
+                        favTip.text = if (fav) "♥ 已收藏今日歌曲" else "双击相纸收藏今日歌曲"
+                        Toast.makeText(this@MainActivity,
+                            if (fav) "已收藏《${s.name}》" else "已取消收藏《${s.name}》",
+                            Toast.LENGTH_SHORT).show()
+                    }
+                    return true
+                }
+            })
+        card.setOnTouchListener { _, e -> gesture.onTouchEvent(e); true }
         box.addView(card)
         if (playlists.isNotEmpty()) {
             box.addView(sectionTitle("我的歌单"))
@@ -338,16 +403,88 @@ class MainActivity : Activity() {
             startActivity(Intent(this, SettingsActivity::class.java)) })
         listBox.addView(group2)
 
-        // 听歌统计（简版报告，真实数据）
+        // 时光藏馆（灵感来自松果 SONG，自己实现）：近 5 周封面日历墙 + 聆听分钟
         val favArtist = Store.history(this).groupingBy { it.artist }.eachCount()
             .maxByOrNull { it.value }?.key ?: "—"
-        listBox.addView(sectionTitle("听歌报告"))
+        listBox.addView(sectionTitle("时光藏馆"))
+        listBox.addView(timeGallery())
         val report = groupCard()
+        report.addView(groupedRow("clock", "累计聆听",
+            "${Library.listenMinutesTotal(this)} 分钟", inGroup = true) { })
+        report.addView(separator())
         report.addView(groupedRow("wave", "累计播放", "${Library.totalPlays(this)} 次", inGroup = true) { })
         report.addView(separator())
         report.addView(groupedRow("person", "最常听的歌手", favArtist, inGroup = true) {
             if (favArtist != "—") doSearch(favArtist) })
         listBox.addView(report)
+    }
+
+    /** 近 5 周封面日历墙：每天一格，有记录显示当天最近一首封面，没有显示日期 */
+    private fun timeGallery(): View {
+        val log = Library.playLog(this)
+        val box = Ui.col(this).apply {
+            background = Ui.glass(this@MainActivity, 14)
+            setPadding(Ui.dp(this@MainActivity, 12), Ui.dp(this@MainActivity, 12),
+                Ui.dp(this@MainActivity, 12), Ui.dp(this@MainActivity, 12))
+            layoutParams = LinearLayout.LayoutParams(-1, -2)
+                .apply { bottomMargin = Ui.dp(this@MainActivity, 18) }
+        }
+        if (log.isEmpty()) {
+            box.addView(Ui.text(this,
+                "还没有带日期的听歌记录。播放几首歌后，这里会长出近 5 周的封面日历墙。",
+                14f, Ui.SUB).apply { maxLines = 3 })
+            return box
+        }
+        val fmt = java.text.SimpleDateFormat("yyyyMMdd", java.util.Locale.US)
+        val byDay = log.groupBy { fmt.format(java.util.Date(it.first)) }
+        val cal = java.util.Calendar.getInstance()
+        // 对齐到本周周日，往前 5 周共 35 格
+        cal.add(java.util.Calendar.DAY_OF_YEAR,
+            java.util.Calendar.SUNDAY - cal.get(java.util.Calendar.DAY_OF_WEEK))
+        val days = (34 downTo 0).map {
+            (cal.clone() as java.util.Calendar).apply {
+                add(java.util.Calendar.DAY_OF_YEAR, -it) }
+        }
+        val todayKey = fmt.format(java.util.Date())
+        days.chunked(7).forEach { week ->
+            val row = Ui.row(this)
+            week.forEach { day ->
+                val key = fmt.format(day.time)
+                val song = byDay[key]?.firstOrNull()?.second
+                val cell = FrameLayout(this).apply {
+                    layoutParams = LinearLayout.LayoutParams(0, Ui.dp(this@MainActivity, 44), 1f)
+                        .apply { rightMargin = Ui.dp(this@MainActivity, 4)
+                            bottomMargin = Ui.dp(this@MainActivity, 4) }
+                    background = Ui.rounded(Ui.FILL, 8, this@MainActivity)
+                    clipToOutline = true
+                }
+                if (song != null) {
+                    val iv = ImageView(this).apply {
+                        layoutParams = FrameLayout.LayoutParams(-1, -1)
+                        scaleType = ImageView.ScaleType.CENTER_CROP }
+                    Ui.loadCover(iv, song.cover)
+                    cell.addView(iv)
+                    cell.setOnClickListener {
+                        Toast.makeText(this,
+                            "${day.get(java.util.Calendar.MONTH) + 1}月${day.get(java.util.Calendar.DAY_OF_MONTH)}日 · ${song.name} - ${song.artist} · 当天聆听 ${Library.listenMinutesOfDay(this, key)} 分钟",
+                            Toast.LENGTH_LONG).show()
+                    }
+                }
+                cell.addView(Ui.text(this,
+                    day.get(java.util.Calendar.DAY_OF_MONTH).toString(), 11f,
+                    if (song != null) Color.WHITE else Ui.SUB, key == todayKey).apply {
+                    layoutParams = FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.END)
+                    setPadding(Ui.dp(this@MainActivity, 3), 0, Ui.dp(this@MainActivity, 4), 0)
+                    if (song != null) setShadowLayer(4f, 0f, 1f, Color.BLACK)
+                })
+                row.addView(cell)
+            }
+            box.addView(row)
+        }
+        val minutes35 = days.sumOf { Library.listenMinutesOfDay(this, fmt.format(it.time)) }
+        box.addView(Ui.text(this, "近 5 周聆听 $minutes35 分钟 · 点封面看当天听了什么",
+            13f, Ui.SUB).apply { setPadding(0, Ui.dp(this@MainActivity, 6), 0, 0) })
+        return box
     }
 
     private fun showLocalAudio() {
@@ -547,17 +684,57 @@ class MainActivity : Activity() {
         return chips
     }
 
-    private fun doSearch(kw: String) {
+    /** 搜索源筛选 chips：全部/酷我/网易云/QQ/汽水/Spotify/插件，切换只搜该源 */
+    private fun searchChips(): View {
+        val sources = listOf("all" to "全部", "kuwo" to "酷我", "netease" to "网易云",
+            "qq" to "QQ", "qishui" to "汽水", "spotify" to "Spotify", "plugin" to "插件")
+        val row = Ui.row(this).apply {
+            setPadding(0, Ui.dp(this@MainActivity, 4), 0, Ui.dp(this@MainActivity, 12)) }
+        sources.forEach { (key, label) ->
+            val active = key == searchSource
+            row.addView(Ui.text(this, label, 14f,
+                if (active) Color.WHITE else Ui.TEXT, true).apply {
+                background = if (active) Ui.rounded(Ui.ACCENT, 16, this@MainActivity)
+                             else Ui.rounded(Ui.FILL, 16, this@MainActivity)
+                setPadding(Ui.dp(this@MainActivity, 14), Ui.dp(this@MainActivity, 7),
+                    Ui.dp(this@MainActivity, 14), Ui.dp(this@MainActivity, 7))
+                layoutParams = LinearLayout.LayoutParams(-2, -2)
+                    .apply { rightMargin = Ui.dp(this@MainActivity, 8) }
+                setOnClickListener {
+                    if (searchSource != key && lastKeyword.isNotEmpty())
+                        doSearch(lastKeyword, key)
+                }
+            })
+        }
+        return HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            layoutParams = RecyclerView.LayoutParams(-1, -2)
+            addView(row)
+        }
+    }
+
+    private fun doSearch(kw: String, source: String = "all") {
         tab = "search"
+        searchSource = source
+        lastKeyword = kw
         Library.addSearchHistory(this, kw)
-        titleView.text = "搜索"; subtitleView.text = "「$kw」"
+        val sourceName = mapOf("kuwo" to "酷我", "netease" to "网易云", "qq" to "QQ",
+            "qishui" to "汽水", "spotify" to "Spotify", "plugin" to "插件")[source]
+        titleView.text = "搜索"
+        subtitleView.text = if (sourceName == null) "「$kw」" else "「$kw」· 只搜$sourceName"
         showLoading()
         thread {
             try {
-                val songs = Api.search(kw)
-                main.post { showSongs(songs, "没搜到，换个关键词试试") }
+                val songs = if (source == "all") Api.search(kw)
+                            else Api.searchSource(kw, source)
+                main.post { if (tab == "search" && lastKeyword == kw)
+                    showSongs(songs,
+                        if (sourceName == null) "没搜到，换个关键词试试"
+                        else "$sourceName 没搜到，换个源或关键词试试",
+                        header = searchChips()) }
             } catch (e: Exception) {
-                main.post { showSongs(emptyList(), "搜索失败：${e.message}") }
+                main.post { if (tab == "search" && lastKeyword == kw)
+                    showSongs(emptyList(), "搜索失败：${e.message}", header = searchChips()) }
             }
         }
     }
@@ -573,7 +750,7 @@ class MainActivity : Activity() {
     fun songMenu(song: Song) {
         val options = arrayOf(
             if (Store.isFavorite(this, song)) "取消收藏" else "收藏",
-            "下载", "加入本地歌单", "歌手页「${song.artist}」",
+            "下载", "保存封面到相册", "加入本地歌单", "歌手页「${song.artist}」",
             "专辑页「${song.album}」", "分享")
         android.app.AlertDialog.Builder(this).setTitle(song.name)
             .setItems(options) { _, which ->
@@ -583,7 +760,9 @@ class MainActivity : Activity() {
                     1 -> { Toast.makeText(this, "开始下载…", Toast.LENGTH_SHORT).show()
                         Downloader.download(this, song) { _, msg ->
                             Toast.makeText(this, msg, Toast.LENGTH_LONG).show() } }
-                    2 -> {
+                    2 -> CoverSaver.save(this, song) { _, msg ->
+                        Toast.makeText(this, msg, Toast.LENGTH_LONG).show() }
+                    3 -> {
                         val names = Library.localPlaylists(this).map { it.first }
                         if (names.isEmpty()) {
                             Library.addToLocalPlaylist(this, "我喜欢的歌单", song)
@@ -594,10 +773,10 @@ class MainActivity : Activity() {
                                 Toast.makeText(this, "已加入「${names[i]}」", Toast.LENGTH_SHORT).show()
                             }.show()
                     }
-                    3 -> showArtist(song.artist)
-                    4 -> if (song.album.isNotEmpty()) showAlbum(song.album, song.artist)
+                    4 -> showArtist(song.artist)
+                    5 -> if (song.album.isNotEmpty()) showAlbum(song.album, song.artist)
                          else Toast.makeText(this, "这首歌没有专辑信息", Toast.LENGTH_SHORT).show()
-                    5 -> startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
+                    6 -> startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
                         type = "text/plain"
                         putExtra(Intent.EXTRA_TEXT, "${song.name} - ${song.artist}（Coda 分享）")
                     }, "分享歌曲"))

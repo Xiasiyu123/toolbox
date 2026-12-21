@@ -146,16 +146,18 @@ class PlaylistActivity : Activity() {
     }
 
     private fun songMenu(song: Song) {
-        val options = arrayOf("下载", "加入本地歌单", "分享")
+        val options = arrayOf("下载", "保存封面到相册", "加入本地歌单", "分享")
         android.app.AlertDialog.Builder(this).setTitle(song.name)
             .setItems(options) { _, which ->
                 when (which) {
                     0 -> { Toast.makeText(this, "开始下载…", Toast.LENGTH_SHORT).show()
                         Downloader.download(this, song) { _, msg ->
                             Toast.makeText(this, msg, Toast.LENGTH_LONG).show() } }
-                    1 -> { Library.addToLocalPlaylist(this, "我喜欢的歌单", song)
+                    1 -> CoverSaver.save(this, song) { _, msg ->
+                        Toast.makeText(this, msg, Toast.LENGTH_LONG).show() }
+                    2 -> { Library.addToLocalPlaylist(this, "我喜欢的歌单", song)
                         Toast.makeText(this, "已加入「我喜欢的歌单」", Toast.LENGTH_SHORT).show() }
-                    2 -> startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
+                    3 -> startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
                         type = "text/plain"
                         putExtra(Intent.EXTRA_TEXT, "${song.name} - ${song.artist}（Coda 分享）")
                     }, "分享歌曲"))

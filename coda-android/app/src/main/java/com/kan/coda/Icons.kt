@@ -98,6 +98,10 @@ class IconView(c: Context, private val name: String, private var color: Int) : V
             "info" -> { circle(.5f, .5f, .34f); circle(.5f, .36f, .04f, true); line(.5f, .48f, .5f, .68f) }
             "person" -> { circle(.5f, .38f, .15f)
                 path { moveTo(x(.26f), y(.8f)); cubicTo(x(.3f), y(.62f), x(.7f), y(.62f), x(.74f), y(.8f)) } }
+            "image" -> { canvas.drawRoundRect(x(.18f), y(.24f), x(.82f), y(.76f), s*.1f, s*.1f, paint)
+                circle(.36f, .4f, .06f, true)
+                path { moveTo(x(.2f), y(.72f)); lineTo(x(.44f), y(.5f)); lineTo(x(.58f), y(.62f))
+                    lineTo(x(.68f), y(.54f)); lineTo(x(.8f), y(.72f)) } }
             else -> circle(.5f, .5f, .3f)
         }
     }

@@ -110,8 +110,43 @@ object Library {
         val key = "playCount." + s.source + ":" + s.id
         prefs(c).edit().putInt(key, prefs(c).getInt(key, 0) + 1)
             .putInt("playCountTotal", prefs(c).getInt("playCountTotal", 0) + 1).apply()
+        addPlayLog(c, s)
     }
     fun totalPlays(c: Context) = prefs(c).getInt("playCountTotal", 0)
+
+    // ---------- 时光藏馆：带日期的播放日志 + 真实聆听秒数 ----------
+    // 旧历史没有日期，藏馆只统计新版起的真实记录，缺数据如实空状态，不编造。
+    fun addPlayLog(c: Context, s: Song) {
+        try {
+            val arr = JSONArray(prefs(c).getString("playLog", "[]"))
+            val out = JSONArray()
+            out.put(org.json.JSONObject().put("t", System.currentTimeMillis()).put("song", s.toJson()))
+            for (i in 0 until minOf(arr.length(), 499)) out.put(arr.get(i))
+            prefs(c).edit().putString("playLog", out.toString()).apply()
+        } catch (e: Exception) { }
+    }
+    /** 返回 (时间戳, 歌曲) 列表，新到旧 */
+    fun playLog(c: Context): List<Pair<Long, Song>> = try {
+        val arr = JSONArray(prefs(c).getString("playLog", "[]"))
+        (0 until arr.length()).mapNotNull { i ->
+            val o = arr.optJSONObject(i) ?: return@mapNotNull null
+            val song = o.optJSONObject("song") ?: return@mapNotNull null
+            o.optLong("t") to Song.fromJson(song)
+        }
+    } catch (e: Exception) { emptyList() }
+
+    /** 累加真实聆听秒数（播放服务每 10 秒落盘一次） */
+    fun addListenSeconds(c: Context, sec: Int) {
+        val day = java.text.SimpleDateFormat("yyyyMMdd", java.util.Locale.US)
+            .format(java.util.Date())
+        prefs(c).edit()
+            .putLong("listenSecTotal", prefs(c).getLong("listenSecTotal", 0) + sec)
+            .putLong("listenSec.$day", prefs(c).getLong("listenSec.$day", 0) + sec)
+            .apply()
+    }
+    fun listenMinutesTotal(c: Context) = (prefs(c).getLong("listenSecTotal", 0) / 60).toInt()
+    fun listenMinutesOfDay(c: Context, day: String) =
+        (prefs(c).getLong("listenSec.$day", 0) / 60).toInt()
 }
 
 object Downloader {

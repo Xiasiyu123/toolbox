@@ -292,6 +292,7 @@ class SettingsActivity : Activity() {
             choose("主题强调色", listOf("玫红", "橙红", "紫色", "蓝色"), Store.str(this, "accent", "玫红")) {
                 Store.setStr(this, "accent", it); Ui.init(this) } })
         c.addView(toggleRow("▬", "显示底部播放条", "bottomBar", true))
+        c.addView(toggleRow("▶", "打开应用自动播放", "autoPlayOnLaunch", false))
         c.addView(toggleRow("🏠", "启动时检查更新", "autoUpdate", true, last = true))
         b.addView(c)
     }
@@ -305,6 +306,7 @@ class SettingsActivity : Activity() {
                 Store.setInt(this, "immersiveHideSec", it.toInt()) } })
         c.addView(toggleRow("📝", "显示歌词", "lyricsShow", Store.lyricsOn(this)) {
             Store.setLyricsOn(this, it) })
+        c.addView(toggleRow("🎤", "逐字歌词高亮", "wordLyrics", true))
         c.addView(row("🔤", "歌词字体大小", "${Store.int(this, "lyricSize", 16)}") {
             choose("歌词字体大小", listOf("14", "16", "18", "20", "22"),
                 Store.int(this, "lyricSize", 16).toString()) {
@@ -317,7 +319,7 @@ class SettingsActivity : Activity() {
                 putExtra(Intent.EXTRA_TEXT, "${s.name} - ${s.artist}（Coda 分享）")
             }, "分享歌曲")) })
         b.addView(c)
-        b.addView(Ui.text(this, "逐字歌词/翻译歌词取决于音源返回，安卓版按行高亮滚动。",
+        b.addView(Ui.text(this, "逐字高亮按每行时长均分近似（音源无逐字时间轴）；翻译歌词取决于音源返回。",
             13f, Ui.SUB).apply { maxLines = 2
             setPadding(Ui.dp(this@SettingsActivity, 4), Ui.dp(this@SettingsActivity, 12), 0, 0) })
     }

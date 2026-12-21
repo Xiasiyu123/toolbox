@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="widget_desc">Coda 播放卡：封面、歌名、播放/暂停、下一首</string>
+</resources>
