@@ -1,1 +1,37 @@
-{"coda":{"date":"2026-12-21","notes":"Coda 加 CarPlay 权限与场景：开启原版自带的 CarPlay 界面（推荐/精选/漫游/我的四标签+正在播放页），声明 carplay-audio 权限与 CarPlay 场景，车机上应能打开 Coda 播放页、进度条两端显示时间。注意：此权限需 Apple 授权，P12 自签可能剥离，若签名/安装报错或车机仍无 Coda 图标请反馈。封面时间已去掉、歌词大字保留。","updatedAt":"2026-12-21T14:23:30Z","downloads":{"ios":"https://gh-proxy.com/https://github.com/Xiasiyu123/toolbox/releases/download/latest/Coda-iOS.ipa","mac":"https://gh-proxy.com/https://github.com/Xiasiyu123/toolbox/releases/download/latest/Coda-Mac-1.2.1-toolbox.zip"}},"zhuigeman":{"date":"2026-12-21","notes":"更新弹窗规则统一：每天首次打开检查更新，只有有新版才弹窗显示更新内容，没更新不弹；弹窗带「立即更新/以后再说/不再提醒」，不再提醒只对当前版本有效，下个新版再弹。 更新下载改多通道竞速测速，自动选最快通道。","updatedAt":"2026-12-21T14:23:30Z","downloads":{"ios":"https://gh-proxy.com/https://github.com/Xiasiyu123/toolbox/releases/download/latest/zhuigeman-iOS.ipa","mac":"https://gh-proxy.com/https://github.com/Xiasiyu123/toolbox/releases/download/latest/zhuigeman-Mac.dmg"}},"zhuigeman-tv":{"date":"2026-12-21","notes":"追个漫安卓 TV 版 1.0.7：更新下载改多通道并行竞速（镜像+直连同时下、先完成用谁、校验完整性），进度显示最快通道速度。","downloads":{"apk":"https://gh-proxy.com/https://github.com/Xiasiyu123/toolbox/releases/download/latest/zhuigeman-tv.apk"},"versionCode":8,"versionName":"1.0.7"},"coda-android":{"date":"2026-12-21","version":"2.2.2","notes":"Coda 安卓版 2.2.2：修复关于页版本号显示旧版（改从包内读取，与安装包一致）；更新下载改多通道并行竞速（镜像+直连同时下、先完成用谁、校验完整性），进度显示最快通道速度。","downloads":{"apk":"https://gh-proxy.com/https://github.com/Xiasiyu123/toolbox/releases/download/latest/Coda-Android.apk"}}}
+{
+  "coda": {
+    "date": "2026-12-21",
+    "notes": "Coda 加 CarPlay 权限与场景：开启原版自带的 CarPlay 界面（推荐/精选/漫游/我的四标签+正在播放页），声明 carplay-audio 权限与 CarPlay 场景，车机上应能打开 Coda 播放页、进度条两端显示时间。注意：此权限需 Apple 授权，P12 自签可能剥离，若签名/安装报错或车机仍无 Coda 图标请反馈。封面时间已去掉、歌词大字保留。",
+    "updatedAt": "2026-12-21T13:41:38Z",
+    "downloads": {
+      "ios": "https://gh-proxy.com/https://github.com/Xiasiyu123/toolbox/releases/download/latest/Coda-iOS.ipa",
+      "mac": "https://gh-proxy.com/https://github.com/Xiasiyu123/toolbox/releases/download/latest/Coda-Mac-1.2.1-toolbox.zip"
+    }
+  },
+  "zhuigeman": {
+    "date": "2026-12-21",
+    "notes": "更新弹窗规则统一：每天首次打开检查更新，只有有新版才弹窗显示更新内容，没更新不弹；弹窗带「立即更新/以后再说/不再提醒」，不再提醒只对当前版本有效，下个新版再弹。 更新下载改多通道竞速测速，自动选最快通道。",
+    "updatedAt": "2026-12-21T13:41:38Z",
+    "downloads": {
+      "ios": "https://gh-proxy.com/https://github.com/Xiasiyu123/toolbox/releases/download/latest/zhuigeman-iOS.ipa",
+      "mac": "https://gh-proxy.com/https://github.com/Xiasiyu123/toolbox/releases/download/latest/zhuigeman-Mac.dmg"
+    }
+  },
+  "zhuigeman-tv": {
+    "date": "2026-12-23",
+    "notes": "追个漫安卓 TV 版 1.0.8：修复播放页下一集按钮选不到——改自有控件栏，上下键调出、左右选上一集/快退/播放/快进/下一集/片头片尾（焦点橙色高亮）、OK 执行，隐藏时左右仍快进快退、OK 暂停播放。",
+    "downloads": {
+      "apk": "https://gh-proxy.com/https://github.com/Xiasiyu123/toolbox/releases/download/latest/zhuigeman-tv.apk"
+    },
+    "versionCode": 9,
+    "versionName": "1.0.8"
+  },
+  "coda-android": {
+    "date": "2026-12-21",
+    "version": "2.2.2",
+    "notes": "Coda 安卓版 2.2.2：修复关于页版本号显示旧版（改从包内读取，与安装包一致）；更新下载改多通道并行竞速（镜像+直连同时下、先完成用谁、校验完整性），进度显示最快通道速度。",
+    "downloads": {
+      "apk": "https://gh-proxy.com/https://github.com/Xiasiyu123/toolbox/releases/download/latest/Coda-Android.apk"
+    }
+  }
+}

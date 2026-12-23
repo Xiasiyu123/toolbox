@@ -17,6 +17,7 @@ import android.view.ViewGroup
 import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.LinearLayout
+import android.widget.ProgressBar
 import android.widget.TextView
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
@@ -44,6 +45,11 @@ class PlayerActivity : Activity() {
     private var seekApplied = false
     private var outroFired = false
     private var wakeLock: PowerManager.WakeLock? = null
+    private lateinit var controlBar: LinearLayout
+    private lateinit var playBtn: Button
+    private lateinit var seekBar: ProgressBar
+    private lateinit var timeLabel: TextView
+    private val hideBar = Runnable { controlBar.visibility = View.GONE }
 
     // 播放中不息屏：FLAG_KEEP_SCREEN_ON 为主，WakeLock 兜底（部分电视固件只认后者）；
     // 缓冲中也保持（playWhenReady 为 true），暂停/播完/退出释放，恢复系统息屏
@@ -85,7 +91,8 @@ class PlayerActivity : Activity() {
         val playerView = PlayerView(this).apply {
             // 控制器按钮不抢遥控器焦点，左右/OK 由 Activity 统一处理
             isFocusable = false; descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
-            useController = true; controllerShowTimeoutMs = 4000
+            // 不用 Media3 自带控件：其按钮不可聚焦、遥控选不到下一集；改自有控件栏
+            useController = false
             layoutParams = FrameLayout.LayoutParams(-1, -1)
         }
         root.addView(playerView)
@@ -105,6 +112,8 @@ class PlayerActivity : Activity() {
         root.addView(tip)
         skipPanel = buildSkipPanel()
         root.addView(skipPanel)
+        controlBar = buildControlBar()
+        root.addView(controlBar)
         setContentView(root)
 
         val exo = ExoPlayer.Builder(this).build()
@@ -140,7 +149,7 @@ class PlayerActivity : Activity() {
 
     private fun refreshInfo() {
         val ep = episodes.getOrNull(epIndex) ?: ""
-        infoBar.text = "$name $ep　片头 ${introSec}秒 · 片尾 ${outroSec}秒　菜单键设置"
+        infoBar.text = "$name $ep　片头 ${introSec}秒 · 片尾 ${outroSec}秒　上下键控件栏（下一集）· 菜单键设置"
         if (::skipLabel.isInitialized)
             skipLabel.text = "跳过片头：播到 ${introSec}秒处开始　·　跳过片尾：最后 ${outroSec}秒自动下一集（按剧记忆）"
     }
@@ -157,6 +166,82 @@ class PlayerActivity : Activity() {
         }
         setOnClickListener { onClick() }
         layoutParams = LinearLayout.LayoutParams(-2, dp(48)).apply { rightMargin = dp(10) }
+    }
+
+
+    private fun ctrlBtn(text: String, onClick: () -> Unit) = Button(this).apply {
+        this.text = text; textSize = 20f; setTextColor(Color.WHITE)
+        isFocusable = true; isFocusableInTouchMode = false
+        background = GradientDrawable().apply {
+            setColor(Color.parseColor("#3a3a4a")); cornerRadius = dp(12).toFloat()
+        }
+        setOnFocusChangeListener { v, has ->
+            (v.background as GradientDrawable).setColor(
+                Color.parseColor(if (has) "#ff5a3c" else "#3a3a4a"))
+            if (has) pokeBar()
+        }
+        setOnClickListener { onClick(); pokeBar() }
+        layoutParams = LinearLayout.LayoutParams(-2, dp(56)).apply { rightMargin = dp(12) }
+    }
+
+    private fun buildControlBar(): LinearLayout {
+        val bar = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; visibility = View.GONE
+            setBackgroundColor(Color.parseColor("#cc1d1d28"))
+            setPadding(dp(28), dp(16), dp(28), dp(16))
+            layoutParams = FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM)
+        }
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_HORIZONTAL
+        }
+        row.addView(ctrlBtn("⏮ 上一集") { prevEpisode() })
+        row.addView(ctrlBtn("⏪ 10秒") {
+            player?.let { it.seekTo((it.currentPosition - 10000).coerceAtLeast(0)); saveProgress() } })
+        playBtn = ctrlBtn("⏸ 暂停") { togglePlay() }
+        row.addView(playBtn)
+        row.addView(ctrlBtn("10秒 ⏩") {
+            player?.let { it.seekTo(it.currentPosition + 10000); saveProgress() } })
+        row.addView(ctrlBtn("下一集 ⏭") { nextEpisode() })
+        row.addView(ctrlBtn("⚙ 片头片尾") { hideControlBar(); toggleSkipPanel(true) })
+        bar.addView(row)
+        seekBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+            max = 1000; isFocusable = false
+            layoutParams = LinearLayout.LayoutParams(-1, dp(8)).apply { topMargin = dp(12) }
+        }
+        bar.addView(seekBar)
+        timeLabel = TextView(this).apply {
+            setTextColor(Color.WHITE); textSize = 15f; gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) }
+        }
+        bar.addView(timeLabel)
+        return bar
+    }
+
+    private fun pokeBar() {
+        handler.removeCallbacks(hideBar); handler.postDelayed(hideBar, 5000)
+    }
+    private fun showControlBar() {
+        controlBar.visibility = View.VISIBLE; refreshBar(); playBtn.requestFocus(); pokeBar()
+    }
+    private fun hideControlBar() {
+        handler.removeCallbacks(hideBar); controlBar.visibility = View.GONE
+    }
+    private fun refreshBar() {
+        val exo = player ?: return
+        playBtn.text = if (exo.isPlaying) "⏸ 暂停" else "▶ 播放"
+        val dur = exo.duration
+        seekBar.progress = if (dur > 0) (exo.currentPosition * 1000 / dur).toInt() else 0
+        timeLabel.text = "${Store.fmtMs(exo.currentPosition)} / ${Store.fmtMs(if (dur > 0) dur else 0)}" +
+            "　上下键控件栏 · 左右选按钮 · OK 执行 · 返回键隐藏"
+    }
+    private fun togglePlay() {
+        val exo = player ?: return
+        if (exo.isPlaying) { exo.pause(); saveProgress(commit = true) } else exo.play()
+        refreshBar()
+    }
+    private fun prevEpisode() {
+        saveProgress(commit = true)
+        if (epIndex > 0) loadEpisode(epIndex - 1, 0) else showTip("已是第一集")
     }
 
     private fun buildSkipPanel(): LinearLayout {
@@ -249,11 +334,13 @@ class PlayerActivity : Activity() {
                 if (exo.duration > 0) exo.duration else 0, commit)
     }
 
+    private var tickCount = 0
     private val tick = object : Runnable {
         override fun run() {
+            tickCount++
             val exo = player
             if (exo != null && exo.isPlaying) {
-                saveProgress()
+                if (tickCount % 3 == 0) saveProgress()
                 val dur = exo.duration
                 if (!outroFired && outroSec > 0 && dur > 0 &&
                     exo.currentPosition >= dur - outroSec * 1000L) {
@@ -262,7 +349,8 @@ class PlayerActivity : Activity() {
                     handler.postDelayed({ nextEpisode() }, 800)
                 }
             }
-            handler.postDelayed(this, 3000)
+            if (::controlBar.isInitialized && controlBar.visibility == View.VISIBLE) refreshBar()
+            handler.postDelayed(this, 1000)
         }
     }
 
@@ -276,7 +364,21 @@ class PlayerActivity : Activity() {
         }
         // 设置面板打开时方向键/OK 交给按钮焦点，不拦截
         if (skipPanel.visibility == View.VISIBLE) return super.onKeyDown(keyCode, event)
+        // 控件栏可见：左右移焦点、OK 执行按钮、上下/返回隐藏；媒体键仍直达
+        if (controlBar.visibility == View.VISIBLE) {
+            when (keyCode) {
+                KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT,
+                KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> {
+                    pokeBar(); return super.onKeyDown(keyCode, event) }
+                KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN,
+                KeyEvent.KEYCODE_BACK -> { hideControlBar(); return true }
+                KeyEvent.KEYCODE_MEDIA_NEXT -> { nextEpisode(); pokeBar(); return true }
+                KeyEvent.KEYCODE_MEDIA_PREVIOUS -> { prevEpisode(); pokeBar(); return true }
+            }
+        }
         when (keyCode) {
+            KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN ->
+                { showControlBar(); return true }
             KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_MEDIA_REWIND ->
                 { exo.seekTo((exo.currentPosition - 10000).coerceAtLeast(0)); saveProgress(); return true }
             KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_MEDIA_FAST_FORWARD ->
@@ -285,8 +387,7 @@ class PlayerActivity : Activity() {
             KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_SPACE ->
                 { if (exo.isPlaying) { exo.pause(); saveProgress(commit = true) } else exo.play(); return true }
             KeyEvent.KEYCODE_MEDIA_NEXT -> { nextEpisode(); return true }
-            KeyEvent.KEYCODE_MEDIA_PREVIOUS ->
-                { saveProgress(commit = true); if (epIndex > 0) loadEpisode(epIndex - 1, 0); return true }
+            KeyEvent.KEYCODE_MEDIA_PREVIOUS -> { prevEpisode(); return true }
             KeyEvent.KEYCODE_BACK -> { saveProgress(commit = true) } // 交给系统退出
         }
         return super.onKeyDown(keyCode, event)
