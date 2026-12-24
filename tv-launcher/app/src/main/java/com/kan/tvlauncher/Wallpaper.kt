@@ -55,6 +55,7 @@ class WallpaperView(context: Context) : FrameLayout(context) {
     private val dimView = View(context)
 
     private var player: MediaPlayer? = null
+    private var playerPath: String? = null
     private var surfaceReady = false
     private var currentType: String = WP_BUILTIN
     private var currentValue: String = "0"
@@ -103,6 +104,8 @@ class WallpaperView(context: Context) : FrameLayout(context) {
                 builtinView.stopAnim(); builtinView.visibility = GONE
                 imageView.visibility = GONE
                 surfaceView.visibility = VISIBLE
+                // 换了另一段视频必须释放旧播放器，否则复用旧数据源新壁纸不生效
+                if (player != null && playerPath != value) releasePlayer()
                 if (resumed && surfaceReady) startVideo()
             }
             WP_IMAGE -> {
@@ -168,6 +171,7 @@ class WallpaperView(context: Context) : FrameLayout(context) {
         }
         try {
             if (player == null) {
+                playerPath = file.absolutePath
                 player = MediaPlayer().apply {
                     setSurface(surfaceView.holder.surface)
                     setDataSource(file.absolutePath)
@@ -206,6 +210,7 @@ class WallpaperView(context: Context) : FrameLayout(context) {
     private fun releasePlayer() {
         try { player?.release() } catch (_: Exception) {}
         player = null
+        playerPath = null
     }
 
     private fun loadImage(path: String): Boolean {
