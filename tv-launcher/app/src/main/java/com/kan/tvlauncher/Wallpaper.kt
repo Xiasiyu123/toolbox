@@ -340,3 +340,146 @@ class BuiltinView(context: Context) : View(context) {
         }
     }
 }
+
+/** 从图标提取主色：降采样网格取样，跳过透明/近白/近黑/低饱和像素后加权平均。 */
+fun extractDominantColor(bmp: android.graphics.Bitmap?): Int {
+    if (bmp == null) return Color.rgb(40, 90, 160)
+    var rSum = 0.0; var gSum = 0.0; var bSum = 0.0; var wSum = 0.0
+    val stepX = maxOf(1, bmp.width / 16)
+    val stepY = maxOf(1, bmp.height / 16)
+    var y = stepY / 2
+    while (y < bmp.height) {
+        var x = stepX / 2
+        while (x < bmp.width) {
+            val c = bmp.getPixel(x, y)
+            if (Color.alpha(c) > 160) {
+                val r = Color.red(c); val g = Color.green(c); val b = Color.blue(c)
+                val mx = maxOf(r, g, b); val mn = minOf(r, g, b)
+                val sat = if (mx == 0) 0f else (mx - mn).toFloat() / mx
+                if (mx in 36..248 && sat > 0.18f) {
+                    val w = 0.4 + sat
+                    rSum += r * w; gSum += g * w; bSum += b * w; wSum += w
+                }
+            }
+            x += stepX
+        }
+        y += stepY
+    }
+    if (wSum == 0.0) return Color.rgb(40, 90, 160)
+    return Color.rgb((rSum / wSum).toInt(), (gSum / wSum).toInt(), (bSum / wSum).toInt())
+}
+
+fun blendColor(a: Int, b: Int, t: Float): Int = Color.rgb(
+    (Color.red(a) + (Color.red(b) - Color.red(a)) * t).toInt(),
+    (Color.green(a) + (Color.green(b) - Color.green(a)) * t).toInt(),
+    (Color.blue(a) + (Color.blue(b) - Color.blue(a)) * t).toInt()
+)
+
+/**
+ * 神奇 App 壁纸：背景渐变配色随选中应用主色平滑过渡，
+ * 右侧大尺寸柔和图标水印缓慢漂浮。只在可见时低频刷新。
+ */
+class MagicWallpaperView(context: Context) : View(context) {
+
+    private var fromColor: Int = Color.rgb(30, 70, 130)
+    private var toColor: Int = Color.rgb(30, 70, 130)
+    private var icon: android.graphics.Bitmap? = null
+    private var prevIcon: android.graphics.Bitmap? = null
+    private var progress: Float = 1f
+    private var animator: android.animation.ValueAnimator? = null
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    private val handler = Handler(Looper.getMainLooper())
+    private var floating = false
+    private var startAt = System.currentTimeMillis()
+
+    private val floatTick = object : Runnable {
+        override fun run() {
+            if (!floating) return
+            invalidate()
+            handler.postDelayed(this, 50)
+        }
+    }
+
+    fun startFloat() {
+        if (floating) return
+        floating = true
+        handler.post(floatTick)
+    }
+
+    fun stopFloat() {
+        floating = false
+        handler.removeCallbacks(floatTick)
+    }
+
+    fun setApp(color: Int, bmp: android.graphics.Bitmap?) {
+        if (color == toColor && bmp === icon) return
+        fromColor = blendColor(fromColor, toColor, progress)
+        toColor = color
+        prevIcon = icon
+        icon = bmp
+        animator?.cancel()
+        progress = 0f
+        animator = android.animation.ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = 620
+            interpolator = android.view.animation.DecelerateInterpolator()
+            addUpdateListener {
+                progress = it.animatedValue as Float
+                invalidate()
+            }
+            start()
+        }
+        invalidate()
+    }
+
+    private fun darken(c: Int, f: Float): Int = Color.rgb(
+        (Color.red(c) * f).toInt(), (Color.green(c) * f).toInt(), (Color.blue(c) * f).toInt()
+    )
+
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        if (width == 0 || height == 0) return
+        val cur = blendColor(fromColor, toColor, progress)
+        paint.shader = LinearGradient(
+            0f, 0f, width.toFloat(), height.toFloat(),
+            intArrayOf(darken(cur, 0.42f), darken(cur, 0.20f), Color.rgb(8, 12, 24)),
+            floatArrayOf(0f, 0.62f, 1f), Shader.TileMode.CLAMP
+        )
+        canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), paint)
+        paint.shader = null
+
+        // 右侧主色光晕
+        val t = (System.currentTimeMillis() - startAt) / 1000.0
+        val gx = width * 0.76f
+        val gy = height * (0.44f + 0.018f * sin(t * 0.5).toFloat())
+        val gr = width * 0.34f
+        paint.shader = RadialGradient(
+            gx, gy, gr,
+            Color.argb(120, Color.red(cur), Color.green(cur), Color.blue(cur)),
+            Color.argb(0, Color.red(cur), Color.green(cur), Color.blue(cur)),
+            Shader.TileMode.CLAMP
+        )
+        canvas.drawCircle(gx, gy, gr, paint)
+        paint.shader = null
+
+        // 大图标水印（新旧交叉淡入）
+        val size = height * 0.52f
+        val left = gx - size / 2f
+        val top = gy - size / 2f
+        val dst = android.graphics.RectF(left, top, left + size, top + size)
+        prevIcon?.let {
+            paint.alpha = (80 * (1f - progress)).toInt()
+            canvas.drawBitmap(it, null, dst, paint)
+        }
+        icon?.let {
+            paint.alpha = (46 + 58 * progress).toInt()
+            canvas.drawBitmap(it, null, dst, paint)
+        }
+        paint.alpha = 255
+    }
+
+    override fun onDetachedFromWindow() {
+        stopFloat()
+        animator?.cancel()
+        super.onDetachedFromWindow()
+    }
+}

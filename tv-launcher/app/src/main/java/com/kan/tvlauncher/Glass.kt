@@ -221,3 +221,179 @@ open class GlassCardView(context: Context, radiusDp: Float = 28f) : FrameLayout(
         super.onDetachedFromWindow()
     }
 }
+
+/** 底栏图标形状：0 长方形 / 1 圆角正方形 / 2 圆形。 */
+const val SHAPE_RECT = 0
+const val SHAPE_SQUARE = 1
+const val SHAPE_CIRCLE = 2
+
+/** 按形状裁剪的应用图标磁贴：主色渐变底 + 图标居中，获焦亮边。 */
+class ShapeIconView(
+    context: Context,
+    private val bitmap: android.graphics.Bitmap?,
+    private val shape: Int,
+    private val tint: Int
+) : android.view.View(context) {
+
+    var glow: Boolean = false
+        set(value) { if (field != value) { field = value; invalidate() } }
+
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    private val clip = Path()
+    private val rect = RectF()
+
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        if (width == 0 || height == 0) return
+        val d = resources.displayMetrics.density
+        val inset = 2f * d
+        rect.set(inset, inset, width - inset, height - inset)
+        clip.reset()
+        when (shape) {
+            SHAPE_CIRCLE -> clip.addOval(rect, Path.Direction.CW)
+            SHAPE_RECT -> clip.addRoundRect(rect, 18f * d, 18f * d, Path.Direction.CW)
+            else -> clip.addRoundRect(rect, 24f * d, 24f * d, Path.Direction.CW)
+        }
+        canvas.save()
+        canvas.clipPath(clip)
+        val dark = Color.rgb(
+            (Color.red(tint) * 0.45f).toInt(),
+            (Color.green(tint) * 0.45f).toInt(),
+            (Color.blue(tint) * 0.45f).toInt()
+        )
+        paint.shader = LinearGradient(
+            rect.left, rect.top, rect.right, rect.bottom,
+            intArrayOf(tint, dark), null, Shader.TileMode.CLAMP
+        )
+        canvas.drawRect(rect, paint)
+        paint.shader = null
+        // 顶部玻璃高光
+        paint.shader = LinearGradient(
+            rect.left, rect.top, rect.left, rect.top + rect.height() * 0.55f,
+            intArrayOf(Color.argb(110, 255, 255, 255), Color.argb(0, 255, 255, 255)),
+            null, Shader.TileMode.CLAMP
+        )
+        canvas.drawRect(rect, paint)
+        paint.shader = null
+        if (bitmap != null) {
+            val padX = rect.width() * if (shape == SHAPE_RECT) 0.30f else 0.16f
+            val padY = rect.height() * 0.14f
+            val dst = RectF(rect.left + padX, rect.top + padY, rect.right - padX, rect.bottom - padY)
+            canvas.drawBitmap(bitmap, null, dst, paint)
+        }
+        canvas.restore()
+        paint.style = Paint.Style.STROKE
+        paint.strokeWidth = (if (glow) 2.4f else 1.1f) * d
+        paint.color = Color.argb(if (glow) 245 else 150, 255, 255, 255)
+        canvas.drawPath(clip, paint)
+        paint.style = Paint.Style.FILL
+    }
+}
+
+/**
+ * Halo 风玻璃底栏底板：上沿在焦点图标上方隆起「驼峰」并跟随移动，
+ * 停留约 3 秒收起（由 MainActivity 计时调 setHumpAmount）。
+ */
+class DockPlateView(context: Context) : FrameLayout(context) {
+
+    var humpCenterX: Float = -1f
+        set(value) { field = value; invalidate() }
+    var bumpWidthPx: Float = 160f
+
+    private var humpAmount: Float = 0f
+    private var humpAnimator: ValueAnimator? = null
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val path = Path()
+
+    init { setWillNotDraw(false) }
+
+    fun setHumpAmount(target: Float, animate: Boolean = true) {
+        if (!GlassStyle.fxEnabled) {
+            humpAnimator?.cancel(); humpAmount = 0f; invalidate(); return
+        }
+        if (!animate) {
+            humpAnimator?.cancel(); humpAmount = target; invalidate(); return
+        }
+        humpAnimator?.cancel()
+        humpAnimator = ValueAnimator.ofFloat(humpAmount, target).apply {
+            duration = 320
+            interpolator = DecelerateInterpolator()
+            addUpdateListener { humpAmount = it.animatedValue as Float; invalidate() }
+            start()
+        }
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        if (width == 0 || height == 0) return
+        val d = resources.displayMetrics.density
+        val left = 3f * d
+        val right = width - 3f * d
+        val bottom = height - 5f * d
+        val baseTop = 24f * d
+        val r = 34f * d
+        val cx = if (humpCenterX < 0f) width / 2f else humpCenterX.coerceIn(left + r, right - r)
+        val half = bumpWidthPx / 2f
+        val rise = 19f * d * humpAmount
+
+        path.reset()
+        path.moveTo(left + r, baseTop)
+        if (rise > 0.5f) {
+            path.lineTo(maxOf(left + r, cx - half), baseTop)
+            path.cubicTo(
+                cx - half * 0.55f, baseTop - rise,
+                cx + half * 0.55f, baseTop - rise,
+                minOf(right - r, cx + half), baseTop
+            )
+        }
+        path.lineTo(right - r, baseTop)
+        path.arcTo(RectF(right - 2 * r, baseTop, right, baseTop + 2 * r), -90f, 90f)
+        path.lineTo(right, bottom - r)
+        path.arcTo(RectF(right - 2 * r, bottom - 2 * r, right, bottom), 0f, 90f)
+        path.lineTo(left + r, bottom)
+        path.arcTo(RectF(left, bottom - 2 * r, left + 2 * r, bottom), 90f, 90f)
+        path.lineTo(left, baseTop + r)
+        path.arcTo(RectF(left, baseTop, left + 2 * r, baseTop + 2 * r), 180f, 90f)
+        path.close()
+
+        // 底部阴影
+        paint.color = Color.argb(70, 0, 0, 0)
+        canvas.save(); canvas.translate(0f, 5f * d); canvas.drawPath(path, paint); canvas.restore()
+
+        val a = GlassStyle.alphaFactor
+        paint.shader = LinearGradient(
+            0f, baseTop - rise, 0f, bottom,
+            intArrayOf(
+                Color.argb((118 * a).toInt(), 235, 248, 255),
+                Color.argb((58 * a).toInt(), 190, 225, 245),
+                Color.argb((86 * a).toInt(), 160, 210, 240)
+            ),
+            floatArrayOf(0f, 0.55f, 1f), Shader.TileMode.CLAMP
+        )
+        canvas.drawPath(path, paint)
+        paint.shader = null
+
+        // 顶部镜面高光带
+        canvas.save()
+        canvas.clipPath(path)
+        paint.shader = LinearGradient(
+            0f, baseTop - rise, 0f, baseTop + (bottom - baseTop) * 0.5f,
+            intArrayOf(Color.argb((130 * a).toInt(), 255, 255, 255), Color.argb(0, 255, 255, 255)),
+            null, Shader.TileMode.CLAMP
+        )
+        canvas.drawRect(left, baseTop - rise, right, bottom, paint)
+        paint.shader = null
+        canvas.restore()
+
+        paint.style = Paint.Style.STROKE
+        paint.strokeWidth = 1.2f * d
+        paint.color = Color.argb((190 * a).toInt().coerceAtMost(255), 255, 255, 255)
+        canvas.drawPath(path, paint)
+        paint.style = Paint.Style.FILL
+    }
+
+    override fun onDetachedFromWindow() {
+        humpAnimator?.cancel()
+        super.onDetachedFromWindow()
+    }
+}
