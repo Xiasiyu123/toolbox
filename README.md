@@ -10,6 +10,7 @@ Kan 自用的两个软件放在同一个仓库里，分别编译、分别安装�
 |---|---|---|---|
 | **追个漫**（追漫） | [zhuigeman-iOS.ipa](https://github.com/Xiasiyu123/toolbox/releases/download/latest/zhuigeman-iOS.ipa) | [zhuigeman-Mac.dmg](https://github.com/Xiasiyu123/toolbox/releases/download/latest/zhuigeman-Mac.dmg) | [zhuigeman-tv.apk](https://github.com/Xiasiyu123/toolbox/releases/download/latest/zhuigeman-tv.apk) |
 | **Coda 1.2.1**（音乐） | [Coda-iOS.ipa](https://github.com/Xiasiyu123/toolbox/releases/download/latest/Coda-iOS.ipa) | [Coda-Mac-1.2.1-toolbox.zip](https://github.com/Xiasiyu123/toolbox/releases/download/latest/Coda-Mac-1.2.1-toolbox.zip) | [Coda-Android.apk](https://github.com/Xiasiyu123/toolbox/releases/download/latest/Coda-Android.apk) |
+| **液态桌面**（电视桌面） | — | — | [kan-tv-launcher.apk](https://github.com/Xiasiyu123/toolbox/releases/download/latest/kan-tv-launcher.apk) |
 
 iOS 版是未签名 IPA，需自签安装；Mac 版拖到应用程序，被拦就右键解除拦截。全部版本见 [Releases](https://github.com/Xiasiyu123/toolbox/releases)。
 
@@ -33,6 +34,12 @@ iOS 版是未签名 IPA，需自签安装；Mac 版拖到应用程序，被拦�
 - 逐字同步歌词、翻译/罗马音、动态封面、插件系统（设置里装插件后才能搜播在线内容）
 - 系统要求：macOS 15+（Intel 与 Apple 芯片通用包）、iOS/iPadOS 16+
 - Mac 版 ad-hoc 签名未公证，首次打开需在「系统设置 › 隐私与安全性」允许，或右键解除拦截
+
+## 3. 液态桌面（电视桌面，`tv-launcher/`）
+
+安卓 TV 桌面：液态玻璃卡片、遥控器焦点弹簧动效、底部 Dock 放大镜、背景视差。动态壁纸三种来源：手机浏览器上传（设置 → 换壁纸 → 手机上传，电视上显示地址，手机连同一 WiFi 打开选视频/图片即可，上限 500MB，推荐 1080p MP4，4K 可能卡）、本地/U盘选择、内置动态主题。长按 OK 置顶/隐藏应用，菜单键打开设置。
+
+雷鸟电视安装第三方应用只能通过「多屏互动」App 从手机推送，把 `kan-tv-launcher.apk` 推过去安装。设为默认桌面在液态桌面设置里点「设为默认桌面」；雷鸟系统可能不让第三方桌面当默认，拦截时就从应用列表打开液态桌面使用，功能不受影响。
 
 ## 编译
 

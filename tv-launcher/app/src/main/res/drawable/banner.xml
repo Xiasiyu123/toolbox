@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- TV banner 320x180：玻璃方块 + 水滴 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="320dp" android:height="180dp"
+    android:viewportWidth="320" android:viewportHeight="180">
+    <path android:fillColor="#12263F"
+        android:pathData="M0,0h320v180h-320z" />
+    <path android:fillColor="#1E5F7A"
+        android:pathData="M96,90 a74,74 0 1,0 0.01,0 z" />
+    <path android:fillColor="#2A7FA3"
+        android:pathData="M248,34 a52,52 0 1,0 0.01,0 z" />
+    <path android:fillColor="#59BFE8F2"
+        android:pathData="M56,38 h104 a18,18 0 0,1 18,18 v68 a18,18 0 0,1 -18,18 h-104 a18,18 0 0,1 -18,-18 v-68 a18,18 0 0,1 18,-18 z" />
+    <path android:fillColor="#8CFFFFFF"
+        android:pathData="M56,38 h104 a18,18 0 0,1 18,18 v12 c-44,16 -96,16 -140,0 v-12 a18,18 0 0,1 18,-18 z" />
+    <path android:fillColor="#E6FFFFFF"
+        android:pathData="M108,66 c12,17 20,27 20,38 a20,20 0 1,1 -40,0 c0,-11 8,-21 20,-38 z" />
+    <path android:fillColor="#59FFFFFF"
+        android:pathData="M100,98 a8,11 0 1,0 0.01,0 z" />
+    <path android:fillColor="#59BFE8F2"
+        android:pathData="M212,96 h72 a14,14 0 0,1 14,14 v26 a14,14 0 0,1 -14,14 h-72 a14,14 0 0,1 -14,-14 v-26 a14,14 0 0,1 14,-14 z" />
+    <path android:fillColor="#8CFFFFFF"
+        android:pathData="M212,96 h72 a14,14 0 0,1 14,14 v6 c-32,10 -68,10 -100,0 v-6 a14,14 0 0,1 14,-14 z" />
+</vector>

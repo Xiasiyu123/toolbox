@@ -1,0 +1,45 @@
+plugins {
+    id "com.android.application"
+    id "org.jetbrains.kotlin.android"
+}
+
+// 固定发布签名：keystore 以 base64 文本存仓库根目录 signing/，配置期解码。
+// 之前用 signingConfigs.debug，Actions 每台机器随机生成，导致覆盖安装签名不一致。
+def releaseKeystore = new File(rootProject.projectDir.parentFile, "signing/toolbox-release.keystore")
+if (!releaseKeystore.exists()) {
+    releaseKeystore.parentFile.mkdirs()
+    def b64 = new File(rootProject.projectDir.parentFile, "signing/toolbox-release.keystore.b64").text
+    releaseKeystore.bytes = b64.replaceAll(/\s/, "").decodeBase64()
+}
+
+android {
+    namespace "com.kan.tvlauncher"
+    compileSdk 34
+    defaultConfig {
+        applicationId "com.kan.tvlauncher"
+        minSdk 21
+        targetSdk 34
+        versionCode 1
+        versionName "1.0.0"
+    }
+    signingConfigs {
+        release {
+            storeFile releaseKeystore
+            storePassword "kan-toolbox-release"
+            keyAlias "toolbox"
+            keyPassword "kan-toolbox-release"
+        }
+    }
+    buildTypes {
+        release {
+            signingConfig signingConfigs.release
+            minifyEnabled false
+        }
+    }
+    lint { abortOnError false; checkReleaseBuilds false }
+    compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+    kotlinOptions { jvmTarget = "17" }
+}
+dependencies {
+    implementation "androidx.core:core:1.13.1"
+}

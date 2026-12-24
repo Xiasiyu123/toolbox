@@ -34,5 +34,14 @@
     "downloads": {
       "apk": "https://gh-proxy.com/https://github.com/Xiasiyu123/toolbox/releases/download/latest/Coda-Android.apk"
     }
+  },
+  "tv-launcher": {
+    "date": "2026-12-24",
+    "notes": "液态桌面 1.0.0 首版：液态玻璃电视桌面，遥控器焦点弹簧动效+底部 Dock 放大镜+背景视差；动态壁纸支持手机浏览器上传（设置→换壁纸→手机上传）、本地/U盘选择、内置动态主题；长按 OK 置顶/隐藏应用，菜单键开设置。雷鸟用多屏互动安装，设默认桌面可能被系统拦截。",
+    "downloads": {
+      "apk": "https://gh-proxy.com/https://github.com/Xiasiyu123/toolbox/releases/download/latest/kan-tv-launcher.apk"
+    },
+    "versionCode": 1,
+    "versionName": "1.0.0"
   }
 }
