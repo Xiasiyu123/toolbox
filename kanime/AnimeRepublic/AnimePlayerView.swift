@@ -90,6 +90,14 @@ struct ResumableDownload: Identifiable {
     var id: String { fileName }
 }
 
+/// 下载速度平滑计算盒（引用类型，跨回调共享）
+final class DownloadSpeedBox {
+    var lastTime = Date()
+    var lastBytes: Int64 = 0
+    var speed: Double = 0
+    var lastUI = Date.distantPast
+}
+
 final class AnimeDownloadManager: ObservableObject {
     static let shared = AnimeDownloadManager()
     @Published var active: [ActiveDownload] = []
@@ -310,8 +318,7 @@ final class AnimeDownloadManager: ObservableObject {
         let inner = Task<URL, Error> { [weak self] in
             // 速度计算：按已下载字节增量做指数平滑；UI 更新节流到 4 次/秒，
             // 避免每分片/每数据块都刷 @Published 拖慢主线程
-            final class SpeedBox { var lastTime = Date(); var lastBytes: Int64 = 0; var speed: Double = 0; var lastUI = Date.distantPast }
-            let box = SpeedBox()
+            let box = DownloadSpeedBox()
             let boxLock = NSLock()
             try await AnimePlayerViewModel.downloadVideo(
                 url: url, fileName: fileName, segmentConcurrency: segmentConcurrency) { p, bytes in
@@ -1656,7 +1663,9 @@ extension AnimePlayerViewModel {
                 if Task.isCancelled { throw CancellationError() }
                 lastError = error
                 guard isRetryable(error), attempt < 3 else { throw error }
-                offset = (try? FileManager.default.attributesOfItem(atPath: out.path))?[.size] as? Int64 ?? offset
+                if let size = (try? FileManager.default.attributesOfItem(atPath: out.path))?[.size] as? Int64 {
+                    offset = size
+                }
                 let base = pow(2.0, Double(attempt)) * 1.0
                 try? await Task.sleep(nanoseconds: UInt64((base + Double.random(in: 0...0.3)) * 1_000_000_000))
             }
