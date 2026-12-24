@@ -10,8 +10,11 @@ OUT="AnimeRepublic-unsigned.ipa"
 BUILD="build"
 
 rm -rf "$BUILD" "$OUT"
+mkdir -p "$BUILD"
 
 echo "==> 编译 (Release, arm64, 不签名)"
+# 编译输出落日志；失败时把 error: 行打成 GitHub 标注（日志需管理员权限，标注公开可见）
+set +e
 xcodebuild \
   -project "$APP.xcodeproj" \
   -scheme "$APP" \
@@ -22,7 +25,16 @@ xcodebuild \
   CODE_SIGNING_REQUIRED=NO \
   CODE_SIGN_IDENTITY="" \
   CURRENT_PROJECT_VERSION="$(TZ=UTC date +%Y%m%d%H%M)" \
-  build
+  build 2>&1 | tee "$BUILD/xcodebuild.log"
+BUILD_RC=${PIPESTATUS[0]}
+set -e
+if [ "$BUILD_RC" -ne 0 ]; then
+  grep -E "error:" "$BUILD/xcodebuild.log" | head -20 | while IFS= read -r line; do
+    echo "::error::$line"
+  done
+  tail -30 "$BUILD/xcodebuild.log"
+  exit "$BUILD_RC"
+fi
 
 APP_PATH=$(find "$BUILD/dd" -name "$APP.app" -path "*Release-iphoneos*" | head -1)
 if [ ! -d "$APP_PATH" ]; then
