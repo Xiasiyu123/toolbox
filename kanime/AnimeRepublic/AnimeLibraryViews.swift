@@ -577,7 +577,7 @@ struct AnimeSettingsView: View {
         }
         .alert(item: $updateInfo) { info in
             Alert(title: Text("有新版本"),
-                  message: Text("新版更新于 \(info.updatedText)。\(info.notes.isEmpty ? "" : "\n\n更新内容：\(info.notes)")\n\n点「下载更新」会打开浏览器下载安装包，下载后用你的证书自签安装即可，数据保留。"),
+                  message: Text("新版\(info.versionText)更新于 \(info.updatedText)。\(info.notes.isEmpty ? "" : "\n\n更新内容：\(info.notes)")\n\n点「下载更新」会打开浏览器下载安装包，下载后用你的证书自签安装即可，数据保留。"),
                   primaryButton: .default(Text("下载更新")) { UIApplication.shared.open(info.downloadURL) },
                   secondaryButton: .cancel(Text("以后再说")))
         }
@@ -1393,6 +1393,8 @@ struct AnimeUpdateInfo: Identifiable {
     let updatedAt: Date
     let downloadURL: URL
     var notes: String = ""
+    var version: String = ""
+    var versionText: String { version.isEmpty ? "" : " \(version)" }
 
     var updatedText: String {
         let f = DateFormatter()
@@ -1426,6 +1428,7 @@ enum AnimeUpdateChecker {
     /// 都不通再走 GitHub API, 最后 gh-proxy 镜像。任一成功即用。
     private static let notesChannels = [
         "https://gh-proxy.com/https://raw.githubusercontent.com/Xiasiyu123/toolbox/main/update-notes.json",
+        "https://gh-proxy.org/https://raw.githubusercontent.com/Xiasiyu123/toolbox/main/update-notes.json",
         "https://raw.githubusercontent.com/Xiasiyu123/toolbox/main/update-notes.json",
         "https://cdn.jsdelivr.net/gh/Xiasiyu123/toolbox@main/update-notes.json",
         "https://cdn.statically.io/gh/Xiasiyu123/toolbox/main/update-notes.json",
@@ -1443,18 +1446,27 @@ enum AnimeUpdateChecker {
         return data
     }
 
-    /// 依次试各镜像通道读 update-notes.json 的 zhuigeman 段
+    /// 国内外通道并行竞速读 update-notes.json 的 zhuigeman 段，
+    /// 谁先返回带 updatedAt 的新版用谁，不再依次排队等慢通道。
     private static func fetchNotesSection() async -> [String: Any]? {
-        var fallback: [String: Any]?
-        for channel in notesChannels {
-            guard let data = await fetchData(channel),
-                  let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  let section = obj["zhuigeman"] as? [String: Any] else { continue }
-            // CDN 可能缓存旧版(无 updatedAt), 继续试下一通道找新版
-            if section["updatedAt"] is String { return section }
-            if fallback == nil { fallback = section }
+        await withTaskGroup(of: [String: Any]?.self) { group in
+            for channel in notesChannels {
+                group.addTask {
+                    guard let data = await fetchData(channel, timeout: 6),
+                          let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                          let section = obj["zhuigeman"] as? [String: Any],
+                          section["updatedAt"] is String else { return nil }
+                    return section
+                }
+            }
+            for await result in group {
+                if let result {
+                    group.cancelAll()
+                    return result
+                }
+            }
+            return nil
         }
-        return fallback
     }
 
     /// 有新版返回信息，无新版返回 nil；所有通道都失败抛错
@@ -1474,7 +1486,7 @@ enum AnimeUpdateChecker {
                     return nil
                 }
                 return AnimeUpdateInfo(updatedAt: updatedAt, downloadURL: await fastestDownloadURL(url),
-                                       notes: section["notes"] as? String ?? "")
+                                       notes: section["notes"] as? String ?? "", version: section["version"] as? String ?? "")
             }
         }
         // 通道二: GitHub API 查 latest Release 附件
@@ -1490,8 +1502,8 @@ enum AnimeUpdateChecker {
             if let build = buildDate, updatedAt <= build.addingTimeInterval(3600) {
                 return nil
             }
-            let notes = await fetchNotesSection()?["notes"] as? String ?? ""
-            return AnimeUpdateInfo(updatedAt: updatedAt, downloadURL: await fastestDownloadURL(url), notes: notes)
+            let sec = await fetchNotesSection()
+            return AnimeUpdateInfo(updatedAt: updatedAt, downloadURL: await fastestDownloadURL(url), notes: sec?["notes"] as? String ?? "", version: sec?["version"] as? String ?? "")
         }
         throw AnimeError.message("连不上更新服务器")
     }
@@ -1503,10 +1515,11 @@ enum AnimeUpdateChecker {
         let raw = url.absoluteString
         let direct = raw
             .replacingOccurrences(of: "https://gh-proxy.com/", with: "")
+            .replacingOccurrences(of: "https://gh-proxy.org/", with: "")
             .replacingOccurrences(of: "https://ghfast.top/", with: "")
         let candidates = [
             "https://gh-proxy.com/" + direct,
-            "https://ghfast.top/" + direct,
+            "https://gh-proxy.org/" + direct,
             direct,
         ].compactMap(URL.init(string:))
         return await withTaskGroup(of: URL?.self) { group in

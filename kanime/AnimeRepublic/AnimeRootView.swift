@@ -93,7 +93,7 @@ struct AnimeRootView: View {
             Button("以后再说", role: .cancel) {}
             Button("不再提醒") { AnimeUpdateChecker.dismiss(info) }
         } message: { info in
-            Text("新版更新于 \(info.updatedText)。\(info.notes.isEmpty ? "" : "\n\n更新内容：\(info.notes)")\n\n点「立即更新」会打开浏览器下载安装包，下载后用你的证书自签安装即可，数据保留。")
+            Text("新版\(info.versionText)更新于 \(info.updatedText)。\(info.notes.isEmpty ? "" : "\n\n更新内容：\(info.notes)")\n\n点「立即更新」会打开浏览器下载安装包，下载后用你的证书自签安装即可，数据保留。")
         }
         .animeToast()
         .environmentObject(library)

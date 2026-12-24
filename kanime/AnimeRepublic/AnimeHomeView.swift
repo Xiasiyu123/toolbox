@@ -13,6 +13,7 @@ struct AnimeHomeView: View {
     @State private var loadingMore = false
     @State private var errorText: String?
     @State private var initialized = false
+    @State private var showSearch = false
 
     private let columns = [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)]
 
@@ -41,6 +42,9 @@ struct AnimeHomeView: View {
             .navigationDestination(for: AnimeItem.self) { item in
                 AnimeDetailView(item: item)
             }
+            .navigationDestination(isPresented: $showSearch) {
+                AnimeSearchView()
+            }
         }
         .task {
             if !initialized {
@@ -61,8 +65,8 @@ struct AnimeHomeView: View {
                     .foregroundStyle(Color.primary.opacity(0.45))
             }
             Spacer(minLength: 0)
-            NavigationLink {
-                AnimeSearchView()
+            Button {
+                showSearch = true
             } label: {
                 Image(systemName: "magnifyingglass")
                     .font(.system(size: 16, weight: .semibold))
@@ -344,6 +348,7 @@ struct AnimeSearchView: View {
     @State private var loadingMore = false
     @State private var searched = false
     @State private var errorText: String?
+    @State private var history: [String] = UserDefaults.standard.stringArray(forKey: "anime.searchHistory.v1") ?? []
 
     private let columns = [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)]
 
@@ -433,15 +438,57 @@ struct AnimeSearchView: View {
             }
             .padding(.top, 50)
         } else if !searched {
-            VStack(spacing: 8) {
-                Image(systemName: "sparkle.magnifyingglass")
-                    .font(.system(size: 36, weight: .light))
-                    .foregroundStyle(Color.primary.opacity(0.28))
-                Text("输入片名开始搜索，比如「进击的巨人」")
-                    .font(.system(size: 13))
-                    .foregroundStyle(Color.primary.opacity(0.45))
+            if history.isEmpty {
+                VStack(spacing: 8) {
+                    Image(systemName: "sparkle.magnifyingglass")
+                        .font(.system(size: 36, weight: .light))
+                        .foregroundStyle(Color.primary.opacity(0.28))
+                    Text("输入片名开始搜索，比如「进击的巨人」")
+                        .font(.system(size: 13))
+                        .foregroundStyle(Color.primary.opacity(0.45))
+                }
+                .padding(.top, 70)
+            } else {
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack {
+                        Text("搜索记录")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(Color.primary.opacity(0.85))
+                        Spacer()
+                        Button("清空") {
+                            history = []
+                            UserDefaults.standard.removeObject(forKey: "anime.searchHistory.v1")
+                        }
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(Color.primary.opacity(0.45))
+                    }
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 84), spacing: 8)], alignment: .leading, spacing: 8) {
+                        ForEach(history, id: \.self) { term in
+                            Button {
+                                query = term
+                                startSearch()
+                            } label: {
+                                Text(term)
+                                    .font(.system(size: 12.5))
+                                    .foregroundStyle(Color.primary.opacity(0.75))
+                                    .lineLimit(1)
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 7)
+                                    .frame(maxWidth: .infinity)
+                                    .background(Color.primary.opacity(0.055), in: Capsule())
+                            }
+                            .buttonStyle(.plain)
+                            .contextMenu {
+                                Button(role: .destructive) {
+                                    history.removeAll { $0 == term }
+                                    UserDefaults.standard.set(history, forKey: "anime.searchHistory.v1")
+                                } label: { Label("删除这条", systemImage: "trash") }
+                            }
+                        }
+                    }
+                }
+                .padding(.top, 6)
             }
-            .padding(.top, 70)
         } else if results.isEmpty {
             VStack(spacing: 8) {
                 Image(systemName: "film")
@@ -473,6 +520,10 @@ struct AnimeSearchView: View {
     private func startSearch() {
         let key = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !key.isEmpty else { return }
+        history.removeAll { $0 == key }
+        history.insert(key, at: 0)
+        if history.count > 20 { history = Array(history.prefix(20)) }
+        UserDefaults.standard.set(history, forKey: "anime.searchHistory.v1")
         hideKeyboard()
         loading = true
         searched = true
