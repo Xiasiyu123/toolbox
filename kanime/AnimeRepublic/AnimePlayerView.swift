@@ -50,6 +50,13 @@ struct ActiveDownload: Identifiable {
     let id = UUID()
     let name: String
     var progress: Double = 0
+    var speedBytesPerSec: Double = 0
+    var downloadedBytes: Int64 = 0
+    var speedText: String {
+        guard speedBytesPerSec > 0 else { return "" }
+        if speedBytesPerSec >= 1_048_576 { return String(format: "%.1f MB/s", speedBytesPerSec / 1_048_576) }
+        return String(format: "%.0f KB/s", speedBytesPerSec / 1024)
+    }
 }
 
 /// 批量下载队列里的一集（播放地址下载时才解析，避免排队久了链接过期）
@@ -93,8 +100,8 @@ final class AnimeDownloadManager: ObservableObject {
 
     /// 同时下载集数上限
     static let maxConcurrentEpisodes = 3
-    /// 批量下载时单集分片并发（3 集 × 4 路 = 12 条连接，避免总连接爆炸）
-    static let batchSegmentConcurrency = 4
+    /// 批量下载时单集分片并发（3 集 × 5 路 = 15 条连接，避免总连接爆炸）
+    static let batchSegmentConcurrency = 5
 
     private var queueWorkers: [UUID: Task<Void, Never>] = [:]
     private var activeTasks: [String: Task<URL, Error>] = [:]
@@ -287,7 +294,7 @@ final class AnimeDownloadManager: ObservableObject {
     }
 
     private func perform(url: URL, fileName: String, animeName: String, episodeName: String,
-                         segmentConcurrency: Int = 8) async throws -> URL {
+                         segmentConcurrency: Int = 12) async throws -> URL {
         let task: ActiveDownload? = await MainActor.run {
             guard !self.active.contains(where: { $0.name == fileName }) else { return nil }
             let a = ActiveDownload(name: fileName)
@@ -301,11 +308,31 @@ final class AnimeDownloadManager: ObservableObject {
         Self.recordMeta(fileName: fileName, anime: animeName, episode: episodeName)
         // 内层任务登记在册，离线缓存页可单独取消这一集（取消保留断点，下次续传）
         let inner = Task<URL, Error> { [weak self] in
+            // 速度计算：按已下载字节增量做指数平滑；UI 更新节流到 4 次/秒，
+            // 避免每分片/每数据块都刷 @Published 拖慢主线程
+            final class SpeedBox { var lastTime = Date(); var lastBytes: Int64 = 0; var speed: Double = 0; var lastUI = Date.distantPast }
+            let box = SpeedBox()
+            let boxLock = NSLock()
             try await AnimePlayerViewModel.downloadVideo(
-                url: url, fileName: fileName, segmentConcurrency: segmentConcurrency) { p in
+                url: url, fileName: fileName, segmentConcurrency: segmentConcurrency) { p, bytes in
+                boxLock.lock()
+                let now = Date()
+                let dt = now.timeIntervalSince(box.lastTime)
+                if dt >= 0.5, bytes > box.lastBytes {
+                    let inst = Double(bytes - box.lastBytes) / dt
+                    box.speed = box.speed == 0 ? inst : box.speed * 0.6 + inst * 0.4
+                    box.lastTime = now; box.lastBytes = bytes
+                }
+                let speed = box.speed
+                let shouldUI = p >= 1 || now.timeIntervalSince(box.lastUI) >= 0.25
+                if shouldUI { box.lastUI = now }
+                boxLock.unlock()
+                guard shouldUI else { return }
                 DispatchQueue.main.async {
                     guard let self, let i = self.active.firstIndex(where: { $0.id == task.id }) else { return }
                     self.active[i].progress = p
+                    self.active[i].speedBytesPerSec = speed
+                    self.active[i].downloadedBytes = bytes
                 }
             }
         }
@@ -441,9 +468,10 @@ final class AnimeDownloadManager: ObservableObject {
                 throw CancellationError()
             } catch {
                 lastError = error
-                // 已有断点进度时先在同一条线路重试一次（续传），还失败再换线从头下
-                if attempt == 0, Self.resumeSourceURL(fileName: item.fileName) == urlString {
-                    try? await Task.sleep(nanoseconds: 1_000_000_000)
+                // 同一条线路先重试 2 次（断点续传接着下，退避 1s/3s），
+                // 还失败再换线从头下；单线路时也靠这个重试扛临时抖动
+                for retry in 0..<2 {
+                    try? await Task.sleep(nanoseconds: UInt64(retry == 0 ? 1_000_000_000 : 3_000_000_000))
                     if Task.isCancelled { throw CancellationError() }
                     do {
                         _ = try await perform(url: url, fileName: item.fileName,
@@ -1199,17 +1227,58 @@ extension AnimePlayerViewModel {
         top.present(vc, animated: true)
     }
 
+    /// 下载专用会话：默认 shared 会话单主机连接数少、无超时配置，
+    /// 一个慢分片能挂 60 秒拖死整集。这里放宽连接数、设无数据超时，
+    /// 慢分片早失败早重试；waitsForConnectivity 让短暂断网自动等恢复。
+    private static let downloadSession: URLSession = {
+        let config = URLSessionConfiguration.default
+        config.timeoutIntervalForRequest = 20      // 20 秒无数据判定卡死
+        config.timeoutIntervalForResource = 180
+        config.httpMaximumConnectionsPerHost = 16
+        config.waitsForConnectivity = true
+        config.requestCachePolicy = .reloadIgnoringLocalCacheData
+        config.urlCache = nil
+        return URLSession(configuration: config)
+    }()
+
     private static func fetchData(_ url: URL) async throws -> Data {
         var req = URLRequest(url: url)
         req.setValue(AnimeAPI.ua, forHTTPHeaderField: "User-Agent")
         req.setValue("https://www.cinemo.fun/", forHTTPHeaderField: "Referer")
-        let (data, resp) = try await URLSession.shared.data(for: req)
+        let (data, resp) = try await downloadSession.data(for: req)
         let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
         guard (200..<300).contains(code) else {
             throw NSError(domain: "download", code: code,
                           userInfo: [NSLocalizedDescriptionKey: "服务器返回 \(code)"])
         }
         return data
+    }
+
+    /// 4xx（除 408/429）重试也没用（链接过期/无权限），直接抛；
+    /// 其余失败指数退避+抖动重试，避免源站抖动就整集失败。
+    private static func isRetryable(_ error: Error) -> Bool {
+        let ns = error as NSError
+        if ns.domain == "download", (400..<500).contains(ns.code),
+           ns.code != 408, ns.code != 429 { return false }
+        return true
+    }
+
+    private static func fetchDataRetry(_ url: URL, attempts: Int = 4) async throws -> Data {
+        var lastError: Error?
+        for attempt in 0..<attempts {
+            if Task.isCancelled { throw CancellationError() }
+            do { return try await fetchData(url) }
+            catch {
+                if Task.isCancelled { throw CancellationError() }
+                lastError = error
+                guard isRetryable(error), attempt < attempts - 1 else { throw error }
+                let base = pow(2.0, Double(attempt)) * 0.5   // 0.5/1/2/4 秒
+                let jitter = Double.random(in: 0...0.3)
+                try? await Task.sleep(nanoseconds: UInt64((base + jitter) * 1_000_000_000))
+            }
+        }
+        throw lastError ?? NSError(domain: "download", code: 0,
+                                   userInfo: [NSLocalizedDescriptionKey: "下载失败"])
     }
 
     /// 线路测速排序：并发探前 4 条候选（m3u8 拉播放列表、直链拉首 64KB），
@@ -1258,8 +1327,8 @@ extension AnimePlayerViewModel {
 
     /// 下载一集：mp4 直下（Range 断点续传）；m3u8 分片下载合并（含 AES-128 解密），
     /// 按已保序写入的分片断点续传。中断/取消保留 .part 与续传状态，下次同集自动接着下。
-    static func downloadVideo(url: URL, fileName: String, segmentConcurrency: Int = 8,
-                                      progress: @escaping (Double) -> Void) async throws -> URL {
+    static func downloadVideo(url: URL, fileName: String, segmentConcurrency: Int = 12,
+                                      progress: @escaping (Double, Int64) -> Void) async throws -> URL {
         let dir = AnimeDownloadManager.downloadsDir
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
 
@@ -1280,25 +1349,34 @@ extension AnimePlayerViewModel {
                                             partFileName: part.lastPathComponent,
                                             bytes: offset)
             AnimeDownloadManager.saveResumeState(state, fileName: fileName)
+            var lastSave = Date.distantPast
+            var lastWritten = offset
             do {
                 try await downloadFileTask(url: url, to: part, resumeOffset: offset) { p, written in
-                    state.bytes = written
-                    AnimeDownloadManager.saveResumeState(state, fileName: fileName)
-                    progress(p)
+                    lastWritten = written
+                    // 断点落盘节流：每数据块都写 JSON 太频繁，2 秒一次足够
+                    if Date().timeIntervalSince(lastSave) >= 2 {
+                        lastSave = Date()
+                        state.bytes = written
+                        AnimeDownloadManager.saveResumeState(state, fileName: fileName)
+                    }
+                    progress(p, written)
                 }
             } catch {
-                // 保留 .part 与状态，下次续传（状态里的 bytes 已随进度更新）
+                // 失败/取消时补落一次最新断点，下次续传
+                state.bytes = lastWritten
+                AnimeDownloadManager.saveResumeState(state, fileName: fileName)
                 throw error
             }
             try? FileManager.default.removeItem(at: out)
             try FileManager.default.moveItem(at: part, to: out)
             AnimeDownloadManager.clearResume(fileName: fileName)
-            progress(1)
+            progress(1, lastWritten)
             return out
         }
 
         var playlistURL = url
-        var text = String(data: try await fetchData(playlistURL), encoding: .utf8) ?? ""
+        var text = String(data: try await fetchDataRetry(playlistURL), encoding: .utf8) ?? ""
         // 主列表：选码率最高的子列表
         if text.contains("#EXT-X-STREAM-INF") {
             var best: (bandwidth: Int, uri: String)?
@@ -1321,7 +1399,7 @@ extension AnimePlayerViewModel {
                               userInfo: [NSLocalizedDescriptionKey: "播放列表解析失败"])
             }
             playlistURL = sub
-            text = String(data: try await fetchData(playlistURL), encoding: .utf8) ?? ""
+            text = String(data: try await fetchDataRetry(playlistURL), encoding: .utf8) ?? ""
         }
 
         struct Segment { let url: URL; let keyURL: URL?; let iv: Data?; let sequence: Int }
@@ -1366,7 +1444,7 @@ extension AnimePlayerViewModel {
         var keyCache: [URL: Data] = [:]
         for seg in segments {
             if let k = seg.keyURL, keyCache[k] == nil {
-                keyCache[k] = try await fetchData(k)
+                keyCache[k] = try await fetchDataRetry(k)
             }
         }
 
@@ -1405,7 +1483,7 @@ extension AnimePlayerViewModel {
             try? FileManager.default.removeItem(at: out)
             try FileManager.default.moveItem(at: part, to: out)
             AnimeDownloadManager.clearResume(fileName: fileName)
-            progress(1)
+            progress(1, size)
             return out
         }
         var state = DownloadResumeState(sourceURL: url.absoluteString,
@@ -1415,7 +1493,7 @@ extension AnimePlayerViewModel {
                                         bytes: resumeBytes,
                                         fingerprint: fingerprint)
         AnimeDownloadManager.saveResumeState(state, fileName: fileName)
-        if resumeFrom > 0 { progress(Double(resumeFrom) / Double(segments.count)) }
+        if resumeFrom > 0 { progress(Double(resumeFrom) / Double(segments.count), resumeBytes) }
 
         let handle: FileHandle
         do {
@@ -1428,7 +1506,7 @@ extension AnimePlayerViewModel {
         do {
             var initialBytes = resumeBytes
             if resumeFrom == 0, let initURL {
-                let initData = try await fetchData(initURL)
+                let initData = try await fetchDataRetry(initURL)
                 try handle.write(contentsOf: initData)
                 initialBytes = Int64(initData.count)
                 stateLock.lock()
@@ -1442,6 +1520,9 @@ extension AnimePlayerViewModel {
             let writer = OrderedSegmentWriter(handle: handle, startIndex: resumeFrom,
                                               initialBytes: initialBytes)
             var doneCount = resumeFrom
+            var downloadedBytes = initialBytes
+            var lastSaveTime = Date()
+            var lastSavedCount = resumeFrom
             let countLock = NSLock()
             let window = max(8, segmentConcurrency * 2)
             try await withThrowingTaskGroup(of: Void.self) { group in
@@ -1454,49 +1535,77 @@ extension AnimePlayerViewModel {
                     let i = next; next += 1
                     let seg = segments[i]
                     group.addTask {
-                        var data: Data?
+                        // 单分片最多试 6 次：坏分片（空数据/错误页/解密失败）单独重下，
+                        // 不再一片失败整集作废；退避 0.5→8 秒带抖动
+                        var segData: Data?
                         var lastError: Error?
-                        for attempt in 0..<3 {
+                        for attempt in 0..<6 {
                             if Task.isCancelled { throw CancellationError() }
-                            do { data = try await fetchData(seg.url); break }
-                            catch {
+                            do {
+                                var data = try await fetchData(seg.url)
+                                guard !data.isEmpty else {
+                                    throw NSError(domain: "download", code: -2,
+                                                  userInfo: [NSLocalizedDescriptionKey: "分片为空"])
+                                }
+                                if let k = seg.keyURL, let keyData = keyCache[k] {
+                                    // 播放列表没写 IV 时，按 HLS 规范用分片序号作 IV（大端 16 字节）
+                                    let iv: Data
+                                    if let explicit = seg.iv, explicit.count == 16 {
+                                        iv = explicit
+                                    } else {
+                                        var bytes = [UInt8](repeating: 0, count: 16)
+                                        var seq = UInt64(seg.sequence)
+                                        for idx in stride(from: 15, through: 8, by: -1) {
+                                            bytes[idx] = UInt8(seq & 0xff)
+                                            seq >>= 8
+                                        }
+                                        iv = Data(bytes)
+                                    }
+                                    guard let decrypted = aesDecrypt(data, key: keyData, iv: iv) else {
+                                        throw NSError(domain: "download", code: -3,
+                                                      userInfo: [NSLocalizedDescriptionKey: "分片解密失败"])
+                                    }
+                                    data = decrypted
+                                } else if seg.url.path.lowercased().hasSuffix(".ts"),
+                                          data.first != 0x47 {
+                                    // TS 分片首字节应为同步字节 0x47，不是多半是错误页冒充
+                                    throw NSError(domain: "download", code: -4,
+                                                  userInfo: [NSLocalizedDescriptionKey: "分片数据异常"])
+                                }
+                                segData = data
+                                break
+                            } catch {
                                 if Task.isCancelled { throw CancellationError() }
                                 lastError = error
-                                if attempt < 2 { try? await Task.sleep(nanoseconds: 500_000_000) }
+                                guard isRetryable(error), attempt < 5 else { break }
+                                let base = pow(2.0, Double(attempt)) * 0.5
+                                let jitter = Double.random(in: 0...0.3)
+                                try? await Task.sleep(nanoseconds: UInt64((base + jitter) * 1_000_000_000))
                             }
                         }
-                        guard var segData = data else { throw lastError ?? NSError(domain: "download", code: 0, userInfo: [NSLocalizedDescriptionKey: "分片下载失败"]) }
-                        if let k = seg.keyURL, let keyData = keyCache[k] {
-                    // 播放列表没写 IV 时，按 HLS 规范用分片序号作 IV（大端 16 字节），不能用全零
-                    let iv: Data
-                    if let explicit = seg.iv, explicit.count == 16 {
-                        iv = explicit
-                    } else {
-                        var bytes = [UInt8](repeating: 0, count: 16)
-                        var seq = UInt64(seg.sequence)
-                        for idx in stride(from: 15, through: 8, by: -1) {
-                            bytes[idx] = UInt8(seq & 0xff)
-                            seq >>= 8
+                        guard let finalData = segData else {
+                            throw lastError ?? NSError(domain: "download", code: 0,
+                                                       userInfo: [NSLocalizedDescriptionKey: "分片下载失败"])
                         }
-                        iv = Data(bytes)
-                    }
-                            guard let decrypted = aesDecrypt(segData, key: keyData, iv: iv) else {
-                                throw NSError(domain: "download", code: 0,
-                                              userInfo: [NSLocalizedDescriptionKey: "分片解密失败"])
-                            }
-                            segData = decrypted
-                        }
-                        let written = try writer.add(index: i, data: segData)
-                        // 保序写入推进了就落盘断点（杀 App/取消后从这里续）
+                        let written = try writer.add(index: i, data: finalData)
+                        // 断点落盘节流：每 10 片或 2 秒一次（失败时在 catch 补落）
                         stateLock.lock()
                         if written.count > state.completedSegments {
                             state.completedSegments = written.count
                             state.bytes = written.bytes
-                            AnimeDownloadManager.saveResumeState(state, fileName: fileName)
+                            if written.count - lastSavedCount >= 10
+                                || Date().timeIntervalSince(lastSaveTime) >= 2 {
+                                lastSavedCount = written.count
+                                lastSaveTime = Date()
+                                AnimeDownloadManager.saveResumeState(state, fileName: fileName)
+                            }
                         }
                         stateLock.unlock()
-                        countLock.lock(); doneCount += 1; let done = doneCount; countLock.unlock()
-                        progress(Double(done) / Double(total))
+                        countLock.lock()
+                        doneCount += 1; downloadedBytes += Int64(finalData.count)
+                        let done = doneCount; let bytes = downloadedBytes
+                        countLock.unlock()
+                        progress(Double(done) / Double(total), bytes)
                     }
                 }
                 for _ in 0..<min(segmentConcurrency, total - resumeFrom) { enqueue() }
@@ -1507,7 +1616,10 @@ extension AnimePlayerViewModel {
             try FileManager.default.moveItem(at: part, to: out)
             AnimeDownloadManager.clearResume(fileName: fileName)
         } catch {
-            // 中断/取消/失败：保留 .part 与断点状态，下次同集续传
+            // 中断/取消/失败：补落最新断点，保留 .part 下次同集续传
+            stateLock.lock()
+            AnimeDownloadManager.saveResumeState(state, fileName: fileName)
+            stateLock.unlock()
             try? handle.close()
             throw error
         }
@@ -1532,6 +1644,29 @@ extension AnimePlayerViewModel {
     /// 服务器不支持 Range 返回 200 时自动截断重下）。progress 回调 (比例, 已写总字节)。
     private static func downloadFileTask(url: URL, to out: URL, resumeOffset: Int64,
                                          progress: @escaping (Double, Int64) -> Void) async throws {
+        // 直链断线自动重试：每次从 .part 现有大小 Range 续传，最多 4 次
+        var offset = resumeOffset
+        var lastError: Error?
+        for attempt in 0..<4 {
+            if Task.isCancelled { throw CancellationError() }
+            do {
+                try await downloadFileOnce(url: url, to: out, resumeOffset: offset, progress: progress)
+                return
+            } catch {
+                if Task.isCancelled { throw CancellationError() }
+                lastError = error
+                guard isRetryable(error), attempt < 3 else { throw error }
+                offset = (try? FileManager.default.attributesOfItem(atPath: out.path))?[.size] as? Int64 ?? offset
+                let base = pow(2.0, Double(attempt)) * 1.0
+                try? await Task.sleep(nanoseconds: UInt64((base + Double.random(in: 0...0.3)) * 1_000_000_000))
+            }
+        }
+        throw lastError ?? NSError(domain: "download", code: 0,
+                                   userInfo: [NSLocalizedDescriptionKey: "下载失败"])
+    }
+
+    private static func downloadFileOnce(url: URL, to out: URL, resumeOffset: Int64,
+                                         progress: @escaping (Double, Int64) -> Void) async throws {
         var req = URLRequest(url: url)
         req.setValue(AnimeAPI.ua, forHTTPHeaderField: "User-Agent")
         req.setValue("https://www.cinemo.fun/", forHTTPHeaderField: "Referer")
@@ -1539,10 +1674,12 @@ extension AnimePlayerViewModel {
             req.setValue("bytes=\(resumeOffset)-", forHTTPHeaderField: "Range")
         }
         let delegate = RangeDownloadDelegate(fileURL: out, resumeOffset: resumeOffset, progress: progress)
-        let session = URLSession(configuration: .default, delegate: delegate, delegateQueue: nil)
+        let config = URLSessionConfiguration.default
+        config.timeoutIntervalForRequest = 30
+        config.waitsForConnectivity = true
+        let session = URLSession(configuration: config, delegate: delegate, delegateQueue: nil)
         defer { session.finishTasksAndInvalidate() }
         let task = session.dataTask(with: req)
-        // 取消时真正停掉网络任务，已写字节保留在 .part 里供续传
         try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
                 delegate.continuation = cont

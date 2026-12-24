@@ -711,7 +711,7 @@ struct AnimeDownloadsView: View {
                                         .lineLimit(2)
                                     ProgressView(value: task.progress)
                                         .tint(AnimeColor.green)
-                                    Text("下载中 \(Int(task.progress * 100))%")
+                                    Text("下载中 \(Int(task.progress * 100))%\(task.speedText.isEmpty ? "" : " · \(task.speedText)")")
                                         .font(.system(size: 12))
                                         .foregroundStyle(Color.primary.opacity(0.45))
                                 }
