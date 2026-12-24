@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 一键构建 动漫共和国 未签名 IPA（macOS + Xcode 15/16，无需开发者账号）
+# 一键构建 追个漫 未签名 IPA（macOS + Xcode，无需开发者账号）
 set -euo pipefail
 cd "$(dirname "$0")"
 base64 -d icon.b64 > AnimeRepublic/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png 2>/dev/null || base64 -D -i icon.b64 -o AnimeRepublic/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png
