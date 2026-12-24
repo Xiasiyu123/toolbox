@@ -320,7 +320,7 @@ final class AnimeDownloadManager: ObservableObject {
             // 避免每分片/每数据块都刷 @Published 拖慢主线程
             let box = DownloadSpeedBox()
             let boxLock = NSLock()
-            try await AnimePlayerViewModel.downloadVideo(
+            return try await AnimePlayerViewModel.downloadVideo(
                 url: url, fileName: fileName, segmentConcurrency: segmentConcurrency) { p, bytes in
                 boxLock.lock()
                 let now = Date()
