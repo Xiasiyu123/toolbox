@@ -42,8 +42,13 @@ struct AnimeHomeView: View {
             .navigationDestination(for: AnimeItem.self) { item in
                 AnimeDetailView(item: item)
             }
-            .navigationDestination(isPresented: $showSearch) {
-                AnimeSearchView()
+            .fullScreenCover(isPresented: $showSearch) {
+                NavigationStack {
+                    AnimeSearchView(onClose: { showSearch = false })
+                        .navigationDestination(for: AnimeItem.self) { item in
+                            AnimeDetailView(item: item)
+                        }
+                }
             }
         }
         .task {
@@ -341,6 +346,7 @@ struct AnimeGridCard: View {
 // MARK: - 搜索
 
 struct AnimeSearchView: View {
+    var onClose: () -> Void = {}
     @State private var query = ""
     @State private var results: [AnimeItem] = []
     @State private var page = 1
@@ -367,6 +373,14 @@ struct AnimeSearchView: View {
         }
         .navigationTitle("搜索")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarLeading) {
+                Button { onClose() } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 14, weight: .semibold))
+                }
+            }
+        }
     }
 
     private var searchBar: some View {
