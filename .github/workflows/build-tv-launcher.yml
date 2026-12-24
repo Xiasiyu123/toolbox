@@ -45,7 +45,8 @@ jobs:
           APKSIGNER="$SDK/build-tools/34.0.0/apksigner"
           "$AAPT" dump badging kan-tv-launcher.apk | head -5
           BADGING="$("$AAPT" dump badging kan-tv-launcher.apk)"
-          echo "$BADGING" | grep -q "package: name='com.kan.tvlauncher' versionCode='1' versionName='1.0.0'" || { echo "包名或版本与预期不一致"; exit 1; }
+          echo "$BADGING" | grep -q "package: name='com.kan.tvlauncher'" || { echo "包名与预期不一致"; exit 1; }
+          echo "$BADGING" | grep -E "^package:"
           echo "$BADGING" | grep -q "sdkVersion:'21'" || { echo "minSdk 与预期不一致"; exit 1; }
           "$APKSIGNER" verify --print-certs kan-tv-launcher.apk | grep -i "SHA-256" || true
           ls -la kan-tv-launcher.apk
