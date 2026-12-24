@@ -34,7 +34,7 @@ final class KSPlayerDelegateProxy: NSObject, MediaPlayerDelegate {
 }
 
 
-// MARK: - 离线下载管理（共享状态：播放页/详情页发起，设置页查看）
+// MARK: - 离线下载管理（共享状态：播放页/详情页发起，设置页查看；2026-12-24 下载速度与失败重试优化）
 
 struct DownloadedFile: Identifiable, Hashable {
     let url: URL
