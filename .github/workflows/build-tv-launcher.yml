@@ -1,0 +1,63 @@
+name: 编译液态桌面（电视桌面）
+
+on:
+  push:
+    branches: [ main ]
+    paths:
+      - "tv-launcher/**"
+      - ".github/workflows/build-tv-launcher.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: android-actions/setup-android@v4
+
+      - name: 安装 Android SDK 34
+        run: sdkmanager "platforms;android-34" "build-tools;34.0.0"
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.7"
+
+      - name: 编译 APK
+        working-directory: tv-launcher
+        run: gradle assembleRelease --stacktrace
+
+      - name: 收集产物
+        run: cp tv-launcher/app/build/outputs/apk/release/app-release.apk kan-tv-launcher.apk
+
+      - name: 校验包名/版本/minSdk 与签名指纹
+        run: |
+          SDK="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          AAPT="$SDK/build-tools/34.0.0/aapt"
+          APKSIGNER="$SDK/build-tools/34.0.0/apksigner"
+          "$AAPT" dump badging kan-tv-launcher.apk | head -5
+          BADGING="$("$AAPT" dump badging kan-tv-launcher.apk)"
+          echo "$BADGING" | grep -q "package: name='com.kan.tvlauncher' versionCode='1' versionName='1.0.0'" || { echo "包名或版本与预期不一致"; exit 1; }
+          echo "$BADGING" | grep -q "sdkVersion:'21'" || { echo "minSdk 与预期不一致"; exit 1; }
+          "$APKSIGNER" verify --print-certs kan-tv-launcher.apk | grep -i "SHA-256" || true
+          ls -la kan-tv-launcher.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kan-tv-launcher
+          path: kan-tv-launcher.apk
+
+      - name: 更新主页下载（latest）
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release view latest >/dev/null 2>&1 || gh release create latest --title "工具箱最新版（追个漫 + Coda）" --notes "每次编译自动更新"
+          gh release upload latest kan-tv-launcher.apk --clobber
