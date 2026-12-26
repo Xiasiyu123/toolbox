@@ -69,8 +69,6 @@ class PlayerActivity : Activity() {
                     "zhuigeman:player").apply { setReferenceCounted(false) }
             }
             if (wakeLock?.isHeld != true) wakeLock?.acquire(4 * 60 * 60 * 1000L)
-            try { (getSystemService(Context.POWER_SERVICE) as PowerManager)
-                .userActivity(System.currentTimeMillis(), false) } catch (e: Exception) {}
         } else {
             window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             window.decorView.keepScreenOn = false
