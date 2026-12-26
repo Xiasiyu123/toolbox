@@ -24,18 +24,21 @@ object Pinyin {
 
     /** 如「斗破苍穹」-> "dpcq"；非汉字保留小写原字符。 */
     fun initials(name: String): String = buildString {
-        for (ch in name) if (!ch.isWhitespace()) append(initialOf(ch))
+        for (ch in name) {
+            val i = initialOf(ch)
+            if (i in 'a'..'z' || i in '0'..'9') append(i) // 去标点/空格，只留首字母串
+        }
     }
 
-    /** 查询匹配分：首字母前缀最高，其次首字母包含、剧名包含；0=不匹配。 */
+    /** 精确匹配分：只认剧名首字母串以查询为前缀（全串相等最高），不对上返回 0 过滤掉；
+     *  不做包含/模糊匹配，避免搜出无关剧。排序：全串相等 > 首字母串越短越靠前。 */
     fun score(name: String, query: String): Int {
-        val q = query.lowercase().replace(" ", "")
+        val q = query.lowercase().filter { it in 'a'..'z' || it in '0'..'9' }
         if (q.isEmpty()) return 0
         val ini = initials(name)
         return when {
-            ini.startsWith(q) -> 100 - ini.length
-            name.contains(query) -> 80
-            ini.contains(q) -> 60 - ini.indexOf(q)
+            ini == q -> 1000
+            ini.startsWith(q) -> 500 - ini.length
             else -> 0
         }
     }

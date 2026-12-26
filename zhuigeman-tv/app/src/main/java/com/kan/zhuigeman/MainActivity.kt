@@ -49,6 +49,8 @@ class MainActivity : Activity() {
     private var queryLabel: TextView? = null
     private var query = ""
     private var searchSeq = 0
+    private var searchResults: List<Item> = emptyList()
+    private var searchSelectedPos = 0
     private var todayChannelId = ""
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
@@ -263,12 +265,35 @@ class MainActivity : Activity() {
 
     private fun hideSearch() { searchPanel?.visibility = View.GONE }
     private fun showSearch() {
-        mode = "search"; query = ""
+        mode = "search"
         detailPanel.visibility = View.GONE; grid.visibility = View.VISIBLE
         searchPanel?.visibility = View.VISIBLE
-        queryLabel?.text = "首字母搜索：输入剧名首字母，如 dpcq = 斗破苍穹"
+        // 保留上次已输入字母与结果，再进搜索不清空
+        if (query.isEmpty()) {
+            queryLabel?.text = "首字母搜索：输入剧名首字母，如 dpcq = 斗破苍穹"
+        } else {
+            queryLabel?.text = "首字母：${query.uppercase()}"
+            if (searchResults.isNotEmpty()) showGrid(searchResults,
+                "首字母「${query.uppercase()}」· ${searchResults.size} 部")
+            searchPanel?.visibility = View.VISIBLE
+        }
         status.text = "字母键盘选字 · 下键到结果 · 返回键关闭搜索"
         (searchPanel?.tag as? GridView)?.post { (searchPanel?.tag as GridView).requestFocus() }
+    }
+    // 从详情返回拼音搜索页：恢复字母、结果列表与选中位置，焦点回结果
+    private fun backToSearch() {
+        detailPanel.visibility = View.GONE; grid.visibility = View.VISIBLE
+        searchPanel?.visibility = View.VISIBLE
+        queryLabel?.text = if (query.isEmpty()) "首字母搜索：输入剧名首字母，如 dpcq = 斗破苍穹"
+            else "首字母：${query.uppercase()}"
+        if (searchResults.isNotEmpty()) {
+            currentItems = searchResults
+            posterAdapter?.setItems(searchResults)
+            status.text = "首字母「${query.uppercase()}」· ${searchResults.size} 部"
+        }
+        grid.post { grid.requestFocus()
+            if (searchResults.isNotEmpty())
+                grid.setSelection(searchSelectedPos.coerceIn(0, searchResults.size - 1)) }
     }
 
     private val debounce = Runnable { runSearch() }
@@ -278,7 +303,8 @@ class MainActivity : Activity() {
         handler.removeCallbacks(debounce)
         if (query.isEmpty()) { searchSeq++; return }
         // 本地索引即时出结果，接口结果随后合并
-        showGrid(localMatch(query), "首字母「${query.uppercase()}」本地结果…")
+        val local = localMatch(query); searchResults = local
+        showGrid(local, "首字母「${query.uppercase()}」本地结果…")
         searchPanel?.visibility = View.VISIBLE
         handler.postDelayed(debounce, 350)
     }
@@ -290,17 +316,21 @@ class MainActivity : Activity() {
     }
     private fun runSearch() {
         val q = query; if (q.isEmpty()) return
-        searchCache[q]?.let { showGrid(it, "首字母「${q.uppercase()}」· ${it.size} 部"); searchPanel?.visibility = View.VISIBLE; return }
+        searchCache[q]?.let { searchResults = it; showGrid(it, "首字母「${q.uppercase()}」· ${it.size} 部"); searchPanel?.visibility = View.VISIBLE; return }
         val seq = ++searchSeq
         apiPool.execute {
             // 本地首字母匹配与接口搜索并行，合并去重（本地优先）
             val local = localMatch(q)
             val remote = try { Api.search(q) } catch (e: Exception) { emptyList() }
-            val merged = (local + remote).distinctBy { it.id }.take(30)
+            // 接口模糊结果过滤：只留首字母精确对上的，精确排序在前
+            val merged = (local + remote.filter { Pinyin.score(it.name, q) > 0 })
+                .distinctBy { it.id }
+                .sortedByDescending { Pinyin.score(it.name, q) }.take(30)
             feedIndex(remote); searchCache[q] = merged
             runOnUiThread {
                 if (seq != searchSeq || q != query || mode != "search") return@runOnUiThread
-                showGrid(merged, if (merged.isEmpty()) "没找到「${q.uppercase()}」，换几个首字母试试"
+                searchResults = merged
+                showGrid(merged, if (merged.isEmpty()) "没找到首字母「${q.uppercase()}」开头的剧，少输几位试试"
                     else "首字母「${q.uppercase()}」· ${merged.size} 部")
                 searchPanel?.visibility = View.VISIBLE
             }
@@ -308,6 +338,7 @@ class MainActivity : Activity() {
     }
 
     private fun openDetail(item: Item) {
+        if (mode == "search") { searchResults = currentItems; searchSelectedPos = selectedPos }
         status.text = "加载详情…"
         pool.execute {
             try {
@@ -322,6 +353,7 @@ class MainActivity : Activity() {
 
     private fun renderDetail(item: Item) {
         val d = detail ?: return
+        hideSearch() // 详情页不叠拼音面板，返回时再恢复
         grid.visibility = View.GONE; detailPanel.visibility = View.VISIBLE
         detailPanel.removeAllViews()
         val head = TextView(this).apply {
@@ -450,8 +482,11 @@ class MainActivity : Activity() {
         if (searchPanel?.visibility == View.VISIBLE && detailPanel.visibility != View.VISIBLE) {
             hideSearch(); loadLatest()
         } else if (detailPanel.visibility == View.VISIBLE) {
-            detailPanel.visibility = View.GONE; grid.visibility = View.VISIBLE
-            status.text = ""; grid.post { grid.requestFocus(); grid.setSelection(selectedPos) }
+            if (mode == "search") backToSearch()
+            else {
+                detailPanel.visibility = View.GONE; grid.visibility = View.VISIBLE
+                status.text = ""; grid.post { grid.requestFocus(); grid.setSelection(selectedPos) }
+            }
         } else super.onBackPressed()
     }
 

@@ -45,20 +45,22 @@ class PlayerActivity : Activity() {
     private var seekApplied = false
     private var outroFired = false
     private var wakeLock: PowerManager.WakeLock? = null
+    private var userPaused = false  // 用户主动暂停才允许息屏
+    private var finished = false    // 播完无下一集才允许息屏
     private lateinit var controlBar: LinearLayout
     private lateinit var playBtn: Button
     private lateinit var seekBar: ProgressBar
     private lateinit var timeLabel: TextView
     private val hideBar = Runnable { controlBar.visibility = View.GONE }
 
-    // 播放中不息屏：FLAG_KEEP_SCREEN_ON 为主，WakeLock 兜底（部分电视固件只认后者）；
-    // 缓冲中也保持（playWhenReady 为 true），暂停/播完/退出释放，恢复系统息屏
+    // 播放全程不息屏（含取地址/缓冲/切集的 IDLE、ENDED 间隙，旧版在这些状态释放致雷鸟屏保介入）：
+    // 只要不是用户主动暂停、没播完，就保持 FLAG_KEEP_SCREEN_ON + decorView.keepScreenOn + WakeLock；
+    // tick 每秒重申，防固件清标志。暂停/播完/退出释放。
     private fun updateKeepScreenOn() {
-        val exo = player
-        val active = exo != null && exo.playWhenReady &&
-            exo.playbackState != Player.STATE_IDLE && exo.playbackState != Player.STATE_ENDED
+        val active = !userPaused && !finished
         if (active) {
             window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            window.decorView.keepScreenOn = true
             if (wakeLock == null) {
                 val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
                 @Suppress("DEPRECATION")
@@ -67,8 +69,11 @@ class PlayerActivity : Activity() {
                     "zhuigeman:player").apply { setReferenceCounted(false) }
             }
             if (wakeLock?.isHeld != true) wakeLock?.acquire(4 * 60 * 60 * 1000L)
+            try { (getSystemService(Context.POWER_SERVICE) as PowerManager)
+                .userActivity(System.currentTimeMillis(), false) } catch (e: Exception) {}
         } else {
             window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            window.decorView.keepScreenOn = false
             if (wakeLock?.isHeld == true) wakeLock?.release()
         }
     }
@@ -143,6 +148,7 @@ class PlayerActivity : Activity() {
                 if (state == Player.STATE_ENDED) nextEpisode()
             }
         })
+        updateKeepScreenOn()
         loadEpisode(epIndex, startMs)
         handler.post(tick)
     }
@@ -248,8 +254,9 @@ class PlayerActivity : Activity() {
     }
     private fun togglePlay() {
         val exo = player ?: return
-        if (exo.isPlaying) { exo.pause(); saveProgress(commit = true) } else exo.play()
-        refreshBar()
+        if (exo.isPlaying) { exo.pause(); userPaused = true; saveProgress(commit = true) }
+        else { exo.play(); userPaused = false }
+        updateKeepScreenOn(); refreshBar()
     }
     private fun prevEpisode() {
         saveProgress(commit = true)
@@ -309,6 +316,7 @@ class PlayerActivity : Activity() {
     private fun loadEpisode(index: Int, resumeMs: Long) {
         if (index !in episodes.indices) { showTip("没有下一集了"); return }
         epIndex = index; urlIndex = 0; seekApplied = false; outroFired = false
+        finished = false; userPaused = false; updateKeepScreenOn()
         // 续播位置：传入优先，否则查本集已存进度；与跳片头取大者
         val saved = if (resumeMs > 0) resumeMs else Store.epResumeMs(this, animeId, play, index)
         pendingSeekMs = maxOf(saved, introSec * 1000L)
@@ -335,7 +343,7 @@ class PlayerActivity : Activity() {
     private fun nextEpisode() {
         saveProgress(commit = true)
         if (epIndex + 1 < episodes.size) loadEpisode(epIndex + 1, 0)
-        else showTip("已是最后一集")
+        else { finished = true; updateKeepScreenOn(); showTip("已是最后一集") }
     }
 
     private fun saveProgress(commit: Boolean = false) {
@@ -361,6 +369,7 @@ class PlayerActivity : Activity() {
                     handler.postDelayed({ nextEpisode() }, 800)
                 }
             }
+            updateKeepScreenOn() // 每秒重申防息屏，挡电视屏保
             if (::controlBar.isInitialized && controlBar.visibility == View.VISIBLE) refreshBar()
             handler.postDelayed(this, 1000)
         }
@@ -398,7 +407,7 @@ class PlayerActivity : Activity() {
                 { exo.seekTo(exo.currentPosition + 10000); saveProgress(); return true }
             KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER,
             KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_SPACE ->
-                { if (exo.isPlaying) { exo.pause(); saveProgress(commit = true) } else exo.play(); return true }
+                { togglePlay(); return true }
             KeyEvent.KEYCODE_MEDIA_NEXT -> { nextEpisode(); return true }
             KeyEvent.KEYCODE_MEDIA_PREVIOUS -> { prevEpisode(); return true }
             KeyEvent.KEYCODE_BACK -> { saveProgress(commit = true) } // 交给系统退出
@@ -407,11 +416,13 @@ class PlayerActivity : Activity() {
     }
 
     override fun onPause() {
-        super.onPause(); saveProgress(commit = true); player?.pause(); updateKeepScreenOn()
+        super.onPause(); saveProgress(commit = true); player?.pause()
+        userPaused = true; updateKeepScreenOn()
     }
+    override fun onResume() { super.onResume(); updateKeepScreenOn() }
     override fun onDestroy() {
         handler.removeCallbacks(tick); saveProgress(commit = true)
-        player?.release(); player = null; updateKeepScreenOn(); wakeLock = null
+        finished = true; player?.release(); player = null; updateKeepScreenOn(); wakeLock = null
         super.onDestroy()
     }
 }
