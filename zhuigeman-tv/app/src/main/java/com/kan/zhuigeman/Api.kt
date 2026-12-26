@@ -19,7 +19,7 @@ import javax.net.ssl.TrustManager
 import javax.net.ssl.X509TrustManager
 
 data class Channel(val id: String, val name: String)
-data class Item(val id: String, val name: String, val pic: String, val remark: String, val year: String)
+data class Item(val id: String, val name: String, val pic: String, val remark: String, val year: String, val updated: String = "")
 data class Part(val play: String, val playZh: String, val episodes: List<String>)
 data class Detail(val id: String, val name: String, val pic: String, val remark: String,
                   val year: String, val content: String, val parts: List<Part>)
@@ -82,10 +82,10 @@ object Api {
         }
     }
 
-    private fun get(url: String, headers: Map<String, String>): String {
+    private fun get(url: String, headers: Map<String, String>, timeoutMs: Int = 30000): String {
         val conn = URL(url).openConnection() as HttpURLConnection
         trustAll(conn)
-        conn.connectTimeout = 18000; conn.readTimeout = 30000
+        conn.connectTimeout = minOf(18000, timeoutMs); conn.readTimeout = timeoutMs
         headers.forEach { (k, v) -> conn.setRequestProperty(k, v) }
         val code = conn.responseCode
         val body = (if (code >= 400) conn.errorStream else conn.inputStream)
@@ -95,7 +95,7 @@ object Api {
         return body
     }
 
-    private fun api(path: String, params: Map<String, String> = emptyMap()): JSONObject {
+    private fun api(path: String, params: Map<String, String> = emptyMap(), timeoutMs: Int = 30000): JSONObject {
         val query = params.filterValues { it.isNotEmpty() }
             .map { "${it.key}=${URLEncoder.encode(it.value, "UTF-8")}" }.joinToString("&")
         val ts = System.currentTimeMillis().toString()
@@ -104,7 +104,7 @@ object Api {
         val text = get(BASE + path + if (query.isEmpty()) "" else "?$query", mapOf(
             "Accept" to "application/json", "Content-Type" to "application/json",
             "x-version" to "2024-09-24", "appid" to APPID, "system" to "3",
-            "requrl" to BASE, "ts" to ts, "authentication" to auth, "User-Agent" to UA))
+            "requrl" to BASE, "ts" to ts, "authentication" to auth, "User-Agent" to UA), timeoutMs)
         return parseResponse(text)
     }
 
@@ -114,8 +114,10 @@ object Api {
         for (i in 0 until arr.length()) {
             val r = arr.optJSONObject(i) ?: continue
             val id = r.optString("id"); if (id.isEmpty()) continue
+            val upd = listOf("update_time","updatetime","updated_at","time","date","week","update")
+                .firstNotNullOfOrNull { k -> r.optString(k).takeIf { it.isNotEmpty() } } ?: ""
             out.add(Item(id, r.optString("name"), r.optString("pic"),
-                r.optString("continu"), r.optString("year")))
+                r.optString("continu"), r.optString("year"), upd))
         }
         return out
     }
@@ -132,9 +134,9 @@ object Api {
         return out
     }
 
-    fun videos(channel: String, page: Int): List<Item> {
+    fun videos(channel: String, page: Int, sort: String = "default"): List<Item> {
         val obj = api("/pc/video/list", mapOf("channel" to channel, "page" to "$page",
-            "limit" to "30", "sort" to "default"))
+            "limit" to "30", "sort" to sort))
         return items(obj.optJSONObject("data")?.optJSONArray("items"))
     }
 
@@ -144,7 +146,7 @@ object Api {
     }
 
     fun search(key: String): List<Item> {
-        val obj = api("/pc/video/search", mapOf("key" to key, "page" to "1", "limit" to "30"))
+        val obj = api("/pc/video/search", mapOf("key" to key, "page" to "1", "limit" to "30"), timeoutMs = 12000)
         val data = obj.optJSONObject("data")
         return items(data?.optJSONArray("items") ?: data?.optJSONArray("list"))
     }

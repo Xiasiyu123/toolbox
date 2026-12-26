@@ -1,1 +1,47 @@
-{"coda":{"date":"2026-12-21","notes":"Coda 加 CarPlay 权限与场景：开启原版自带的 CarPlay 界面（推荐/精选/漫游/我的四标签+正在播放页），声明 carplay-audio 权限与 CarPlay 场景，车机上应能打开 Coda 播放页、进度条两端显示时间。注意：此权限需 Apple 授权，P12 自签可能剥离，若签名/安装报错或车机仍无 Coda 图标请反馈。封面时间已去掉、歌词大字保留。","updatedAt":"2026-12-24T08:30:42Z","downloads":{"ios":"https://gh-proxy.com/https://github.com/Xiasiyu123/toolbox/releases/download/latest/Coda-iOS.ipa","mac":"https://gh-proxy.com/https://github.com/Xiasiyu123/toolbox/releases/download/latest/Coda-Mac-1.2.1-toolbox.zip"}},"zhuigeman":{"date":"2026-12-24","notes":"追个漫 1.0.5：搜索页改为独立全屏呈现，修复搜索完跳回原始搜索画面、返回才显示结果；搜索记录保留。","updatedAt":"2026-12-24T08:30:42Z","downloads":{"ios":"https://gh-proxy.com/https://github.com/Xiasiyu123/toolbox/releases/download/latest/zhuigeman-iOS.ipa","mac":"https://gh-proxy.com/https://github.com/Xiasiyu123/toolbox/releases/download/latest/zhuigeman-Mac.dmg"},"version":"1.0.5"},"zhuigeman-tv":{"date":"2026-12-23","notes":"追个漫安卓 TV 版 1.0.8：修复播放页下一集按钮选不到——改自有控件栏，上下键调出、左右选上一集/快退/播放/快进/下一集/片头片尾（焦点橙色高亮）、OK 执行，隐藏时左右仍快进快退、OK 暂停播放。","downloads":{"apk":"https://gh-proxy.com/https://github.com/Xiasiyu123/toolbox/releases/download/latest/zhuigeman-tv.apk"},"versionCode":9,"versionName":"1.0.8"},"coda-android":{"date":"2026-12-21","version":"2.2.2","notes":"Coda 安卓版 2.2.2：修复关于页版本号显示旧版（改从包内读取，与安装包一致）；更新下载改多通道并行竞速（镜像+直连同时下、先完成用谁、校验完整性），进度显示最快通道速度。","downloads":{"apk":"https://gh-proxy.com/https://github.com/Xiasiyu123/toolbox/releases/download/latest/Coda-Android.apk"}},"tv-launcher":{"date":"2026-12-24","notes":"液态桌面 1.1.0：主页按 HaloTV 5.0 界面改版——底部玻璃底栏（4-8 个应用、长方形/圆角正方形/圆形图标、驼峰跟随焦点、名称气泡）、神奇 App 效果（壁纸配色随选中应用主色变化）、第二排预览、上键全部应用、下键控制中心、翻页时钟/壁纸续播屏保；设置页改 Aerial 风左右分栏。手机上传/本地壁纸、内置主题、长按置顶隐藏全部保留，壁纸三模式可切。覆盖安装即可，雷鸟用多屏互动推送。","downloads":{"apk":"https://gh-proxy.com/https://github.com/Xiasiyu123/toolbox/releases/download/latest/kan-tv-launcher.apk"},"versionCode":2,"versionName":"1.1.0"}}
+{
+  "coda": {
+    "date": "2026-12-21",
+    "notes": "Coda 加 CarPlay 权限与场景：开启原版自带的 CarPlay 界面（推荐/精选/漫游/我的四标签+正在播放页），声明 carplay-audio 权限与 CarPlay 场景，车机上应能打开 Coda 播放页、进度条两端显示时间。注意：此权限需 Apple 授权，P12 自签可能剥离，若签名/安装报错或车机仍无 Coda 图标请反馈。封面时间已去掉、歌词大字保留。",
+    "updatedAt": "2026-12-24T08:30:42Z",
+    "downloads": {
+      "ios": "https://gh-proxy.com/https://github.com/Xiasiyu123/toolbox/releases/download/latest/Coda-iOS.ipa",
+      "mac": "https://gh-proxy.com/https://github.com/Xiasiyu123/toolbox/releases/download/latest/Coda-Mac-1.2.1-toolbox.zip"
+    }
+  },
+  "zhuigeman": {
+    "date": "2026-12-24",
+    "notes": "追个漫 1.0.5：搜索页改为独立全屏呈现，修复搜索完跳回原始搜索画面、返回才显示结果；搜索记录保留。",
+    "updatedAt": "2026-12-24T08:30:42Z",
+    "downloads": {
+      "ios": "https://gh-proxy.com/https://github.com/Xiasiyu123/toolbox/releases/download/latest/zhuigeman-iOS.ipa",
+      "mac": "https://gh-proxy.com/https://github.com/Xiasiyu123/toolbox/releases/download/latest/zhuigeman-Mac.dmg"
+    },
+    "version": "1.0.5"
+  },
+  "zhuigeman-tv": {
+    "date": "2026-12-26",
+    "notes": "追个漫安卓 TV 版 1.0.9：搜索改剧名首字母（字母键盘输入如 dpcq，本地索引即时出结果+接口并行合并，防抖缓存）；首页「今日国漫」按更新时间显示今日国漫更新；播放页按钮精简（图标化、焦点放大高亮），片头片尾快捷调整整合进控件栏，上下键换行、返回隐藏。",
+    "downloads": {
+      "apk": "https://gh-proxy.com/https://github.com/Xiasiyu123/toolbox/releases/download/latest/zhuigeman-tv.apk"
+    },
+    "versionCode": 10,
+    "versionName": "1.0.9"
+  },
+  "coda-android": {
+    "date": "2026-12-21",
+    "version": "2.2.2",
+    "notes": "Coda 安卓版 2.2.2：修复关于页版本号显示旧版（改从包内读取，与安装包一致）；更新下载改多通道并行竞速（镜像+直连同时下、先完成用谁、校验完整性），进度显示最快通道速度。",
+    "downloads": {
+      "apk": "https://gh-proxy.com/https://github.com/Xiasiyu123/toolbox/releases/download/latest/Coda-Android.apk"
+    }
+  },
+  "tv-launcher": {
+    "date": "2026-12-24",
+    "notes": "液态桌面 1.1.0：主页按 HaloTV 5.0 界面改版——底部玻璃底栏（4-8 个应用、长方形/圆角正方形/圆形图标、驼峰跟随焦点、名称气泡）、神奇 App 效果（壁纸配色随选中应用主色变化）、第二排预览、上键全部应用、下键控制中心、翻页时钟/壁纸续播屏保；设置页改 Aerial 风左右分栏。手机上传/本地壁纸、内置主题、长按置顶隐藏全部保留，壁纸三模式可切。覆盖安装即可，雷鸟用多屏互动推送。",
+    "downloads": {
+      "apk": "https://gh-proxy.com/https://github.com/Xiasiyu123/toolbox/releases/download/latest/kan-tv-launcher.apk"
+    },
+    "versionCode": 2,
+    "versionName": "1.1.0"
+  }
+}

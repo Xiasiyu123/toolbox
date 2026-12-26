@@ -149,7 +149,7 @@ class PlayerActivity : Activity() {
 
     private fun refreshInfo() {
         val ep = episodes.getOrNull(epIndex) ?: ""
-        infoBar.text = "$name $ep　片头 ${introSec}秒 · 片尾 ${outroSec}秒　上下键控件栏（下一集）· 菜单键设置"
+        infoBar.text = "$name $ep　片头${introSec}s · 片尾${outroSec}s"
         if (::skipLabel.isInitialized)
             skipLabel.text = "跳过片头：播到 ${introSec}秒处开始　·　跳过片尾：最后 ${outroSec}秒自动下一集（按剧记忆）"
     }
@@ -163,6 +163,7 @@ class PlayerActivity : Activity() {
         setOnFocusChangeListener { v, has ->
             (v.background as GradientDrawable).setColor(
                 Color.parseColor(if (has) "#ff5a3c" else "#3a3a4a"))
+            v.scaleX = if (has) 1.12f else 1f; v.scaleY = if (has) 1.12f else 1f
         }
         setOnClickListener { onClick() }
         layoutParams = LinearLayout.LayoutParams(-2, dp(48)).apply { rightMargin = dp(10) }
@@ -178,6 +179,7 @@ class PlayerActivity : Activity() {
         setOnFocusChangeListener { v, has ->
             (v.background as GradientDrawable).setColor(
                 Color.parseColor(if (has) "#ff5a3c" else "#3a3a4a"))
+            v.scaleX = if (has) 1.15f else 1f; v.scaleY = if (has) 1.15f else 1f
             if (has) pokeBar()
         }
         setOnClickListener { onClick(); pokeBar() }
@@ -187,23 +189,33 @@ class PlayerActivity : Activity() {
     private fun buildControlBar(): LinearLayout {
         val bar = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; visibility = View.GONE
-            setBackgroundColor(Color.parseColor("#cc1d1d28"))
+            setBackgroundColor(Color.parseColor("#991d1d28"))
             setPadding(dp(28), dp(16), dp(28), dp(16))
             layoutParams = FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM)
         }
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_HORIZONTAL
         }
-        row.addView(ctrlBtn("⏮ 上一集") { prevEpisode() })
-        row.addView(ctrlBtn("⏪ 10秒") {
+        row.addView(ctrlBtn("⏮") { prevEpisode() })
+        row.addView(ctrlBtn("⏪10") {
             player?.let { it.seekTo((it.currentPosition - 10000).coerceAtLeast(0)); saveProgress() } })
-        playBtn = ctrlBtn("⏸ 暂停") { togglePlay() }
+        playBtn = ctrlBtn("⏸") { togglePlay() }
         row.addView(playBtn)
-        row.addView(ctrlBtn("10秒 ⏩") {
+        row.addView(ctrlBtn("10⏩") {
             player?.let { it.seekTo(it.currentPosition + 10000); saveProgress() } })
-        row.addView(ctrlBtn("下一集 ⏭") { nextEpisode() })
-        row.addView(ctrlBtn("⚙ 片头片尾") { hideControlBar(); toggleSkipPanel(true) })
+        row.addView(ctrlBtn("⏭") { nextEpisode() })
+        row.addView(ctrlBtn("跳过") { hideControlBar(); toggleSkipPanel(true) })
         bar.addView(row)
+        // 片头片尾快捷行整合进控件栏（上下键换行，详细设置点「跳过」或菜单键）
+        val skipRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) } }
+        fun saveSkip() { Store.saveSkip(this, animeId, introSec, outroSec); refreshInfo(); flashTip("片头${introSec}s · 片尾${outroSec}s") }
+        skipRow.addView(ctrlBtn("片头-10") { introSec = (introSec - 10).coerceIn(0, 600); saveSkip() })
+        skipRow.addView(ctrlBtn("片头+10") { introSec = (introSec + 10).coerceIn(0, 600); saveSkip() })
+        skipRow.addView(ctrlBtn("片尾-10") { outroSec = (outroSec - 10).coerceIn(0, 600); saveSkip() })
+        skipRow.addView(ctrlBtn("片尾+10") { outroSec = (outroSec + 10).coerceIn(0, 600); saveSkip() })
+        bar.addView(skipRow)
         seekBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
             max = 1000; isFocusable = false
             layoutParams = LinearLayout.LayoutParams(-1, dp(8)).apply { topMargin = dp(12) }
@@ -228,11 +240,11 @@ class PlayerActivity : Activity() {
     }
     private fun refreshBar() {
         val exo = player ?: return
-        playBtn.text = if (exo.isPlaying) "⏸ 暂停" else "▶ 播放"
+        playBtn.text = if (exo.isPlaying) "⏸" else "▶"
         val dur = exo.duration
         seekBar.progress = if (dur > 0) (exo.currentPosition * 1000 / dur).toInt() else 0
         timeLabel.text = "${Store.fmtMs(exo.currentPosition)} / ${Store.fmtMs(if (dur > 0) dur else 0)}" +
-            "　上下键控件栏 · 左右选按钮 · OK 执行 · 返回键隐藏"
+            "　左右选 · 上下换行 · OK 执行 · 返回隐藏"
     }
     private fun togglePlay() {
         val exo = player ?: return
@@ -370,7 +382,8 @@ class PlayerActivity : Activity() {
                 KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT,
                 KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> {
                     pokeBar(); return super.onKeyDown(keyCode, event) }
-                KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN,
+                KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN -> {
+                    pokeBar(); return super.onKeyDown(keyCode, event) }
                 KeyEvent.KEYCODE_BACK -> { hideControlBar(); return true }
                 KeyEvent.KEYCODE_MEDIA_NEXT -> { nextEpisode(); pokeBar(); return true }
                 KeyEvent.KEYCODE_MEDIA_PREVIOUS -> { prevEpisode(); pokeBar(); return true }

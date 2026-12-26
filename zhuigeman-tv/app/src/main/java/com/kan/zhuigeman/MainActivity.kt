@@ -12,6 +12,12 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.*
 import java.net.URL
+import android.os.Handler
+import android.os.Looper
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
 import java.util.concurrent.Executors
 
 class MainActivity : Activity() {
@@ -34,6 +40,16 @@ class MainActivity : Activity() {
     private var topBarFocusedOnce = false
     private var partIndex = 0
     private var lastItem: Item? = null
+    // 首字母搜索：本地索引（预取最新/各分类）+ 接口并行，防抖+缓存+过期结果丢弃
+    private val apiPool = Executors.newCachedThreadPool()
+    private val indexItems = LinkedHashMap<String, Item>()
+    private val searchCache = HashMap<String, List<Item>>()
+    private val handler = Handler(Looper.getMainLooper())
+    private var searchPanel: LinearLayout? = null
+    private var queryLabel: TextView? = null
+    private var query = ""
+    private var searchSeq = 0
+    private var todayChannelId = ""
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
 
@@ -53,6 +69,7 @@ class MainActivity : Activity() {
         root.addView(scroll, LinearLayout.LayoutParams(-1, dp(52)))
         status = TextView(this).apply { setTextColor(Color.parseColor("#aaaaaa")); textSize = 15f }
         root.addView(status)
+        searchPanel = buildSearchPanel(); root.addView(searchPanel)
         grid = GridView(this).apply {
             id = View.generateViewId()
             numColumns = 6; horizontalSpacing = dp(14); verticalSpacing = dp(14)
@@ -96,7 +113,11 @@ class MainActivity : Activity() {
         buildTopBar()
         loadLatest()
         pool.execute {
-            try { channels = Api.channels(); runOnUiThread { buildTopBar() } }
+            try { channels = Api.channels(); runOnUiThread { buildTopBar() }
+                // 预取建首字母索引：最新 3 页 + 每分类第 1 页并行，搜时本地秒出
+                (2..3).forEach { pg -> apiPool.execute { try { feedIndex(Api.latest(pg)) } catch (e: Exception) {} } }
+                channels.forEach { ch -> apiPool.execute { try { feedIndex(Api.videos(ch.id, 1, "time")) } catch (e: Exception) {} } }
+            }
             catch (e: Exception) { /* 分类拉不到不影响最新 */ }
         }
     }
@@ -117,7 +138,7 @@ class MainActivity : Activity() {
 
     private fun buildTopBar() {
         topBar.removeAllViews()
-        topBar.addView(btn("最新") { loadLatest() })
+        topBar.addView(btn("今日国漫") { loadLatest() })
         channels.forEach { ch -> topBar.addView(btn(ch.name) { loadChannel(ch) }) }
         topBar.addView(btn("搜索") { showSearch() })
         topBar.addView(btn("收藏") { showLocal("fav") })
@@ -126,7 +147,14 @@ class MainActivity : Activity() {
         if (!topBarFocusedOnce) { topBarFocusedOnce = true; topBar.getChildAt(0)?.requestFocus() }
     }
 
+    private fun feedIndex(items: List<Item>) {
+        synchronized(indexItems) {
+            items.forEach { indexItems[it.id] = it }
+            while (indexItems.size > 2000) indexItems.remove(indexItems.keys.first())
+        }
+    }
     private fun showGrid(items: List<Item>, msg: String) {
+        feedIndex(items)
         detailPanel.visibility = View.GONE; grid.visibility = View.VISIBLE
         currentItems = items; status.text = msg; selectedPos = 0
         val ad = posterAdapter
@@ -136,14 +164,30 @@ class MainActivity : Activity() {
     }
 
     private fun loadLatest() {
-        mode = "latest"; page = 1; status.text = "加载中…"
+        mode = "latest"; page = 1; status.text = "加载今日国漫更新…"
+        hideSearch()
         pool.execute {
-            try { val items = Api.latest(1); runOnUiThread { showGrid(items, "最新更新") } }
-            catch (e: Exception) { runOnUiThread { status.text = "加载失败：${e.message}（检查网络后重试）" } }
+            try {
+                if (channels.isEmpty()) channels = Api.channels()
+                val guoman = channels.firstOrNull { it.name.contains("国漫") || it.name.contains("国产") }
+                todayChannelId = guoman?.id ?: ""
+                val week = arrayOf("周日","周一","周二","周三","周四","周五","周六")[Calendar.getInstance().get(Calendar.DAY_OF_WEEK) - 1]
+                val today = SimpleDateFormat("MM-dd", Locale.CHINA).format(Date())
+                // 国漫按更新时间 + 全站最新并行
+                val f1 = apiPool.submit<List<Item>> { if (guoman != null) Api.videos(guoman.id, 1, "time") else Api.latest(1) }
+                val f2 = apiPool.submit<List<Item>> { Api.latest(1) }
+                val gm = try { f1.get() } catch (e: Exception) { emptyList() }
+                val all = try { f2.get() } catch (e: Exception) { emptyList() }
+                feedIndex(gm); feedIndex(all)
+                val todayItems = gm.filter { it.updated.contains(today) || it.updated.contains(week) }
+                val items = if (todayItems.isNotEmpty()) todayItems else gm.ifEmpty { all }
+                runOnUiThread { buildTopBar(); showGrid(items,
+                    "今日国漫更新 · $week" + if (todayItems.isEmpty()) "（按更新时间）" else "") }
+            } catch (e: Exception) { runOnUiThread { status.text = "加载失败：${e.message}（检查网络后重试）" } }
         }
     }
     private fun loadChannel(ch: Channel) {
-        mode = "channel"; channelId = ch.id; page = 1; status.text = "加载中…"
+        hideSearch(); mode = "channel"; channelId = ch.id; page = 1; status.text = "加载中…"
         pool.execute {
             try { val items = Api.videos(ch.id, 1); runOnUiThread { showGrid(items, ch.name) } }
             catch (e: Exception) { runOnUiThread { status.text = "加载失败：${e.message}" } }
@@ -155,7 +199,7 @@ class MainActivity : Activity() {
         val next = page + 1
         pool.execute {
             try {
-                val items = if (mode == "latest") Api.latest(next) else Api.videos(channelId, next)
+                val items = when { mode == "latest" && todayChannelId.isNotEmpty() -> Api.videos(todayChannelId, next, "time"); mode == "latest" -> Api.latest(next); else -> Api.videos(channelId, next) }
                 runOnUiThread {
                     loadingMore = false
                     if (items.isNotEmpty()) {
@@ -167,22 +211,100 @@ class MainActivity : Activity() {
         }
     }
     private fun showLocal(which: String) {
-        mode = which
+        hideSearch(); mode = which
         val items = if (which == "fav") Store.favorites(this) else Store.historyItems(this)
         showGrid(items, if (items.isEmpty()) "暂无${if (which == "fav") "收藏" else "观看历史"}"
                         else if (which == "fav") "我的收藏" else "观看历史")
     }
-    private fun showSearch() {
-        val input = EditText(this).apply { hint = "输入动漫名"; setTextColor(Color.WHITE) }
-        android.app.AlertDialog.Builder(this).setTitle("搜索").setView(input)
-            .setPositiveButton("搜索") { _, _ ->
-                val key = input.text.toString().trim(); if (key.isEmpty()) return@setPositiveButton
-                mode = "search"; status.text = "搜索「$key」…"
-                pool.execute {
-                    try { val items = Api.search(key); runOnUiThread { showGrid(items, "搜索：$key") } }
-                    catch (e: Exception) { runOnUiThread { status.text = "搜索失败：${e.message}" } }
+    private fun buildSearchPanel(): LinearLayout {
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; visibility = View.GONE
+            setBackgroundColor(Color.parseColor("#1d1d28")); setPadding(dp(20), dp(12), dp(20), dp(12))
+        }
+        queryLabel = TextView(this).apply { setTextColor(Color.WHITE); textSize = 22f }
+        panel.addView(queryLabel)
+        val keys = ("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789").map { it.toString() } + listOf("退格", "清空")
+        val kb = GridView(this).apply {
+            numColumns = 10; horizontalSpacing = dp(8); verticalSpacing = dp(8)
+            isFocusable = true; isFocusableInTouchMode = true
+            descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
+            setDrawSelectorOnTop(true)
+            selector = GradientDrawable().apply {
+                setColor(Color.parseColor("#33ff5a3c"))
+                setStroke(dp(4), Color.parseColor("#ff5a3c")); cornerRadius = dp(8).toFloat()
+            }
+            adapter = object : BaseAdapter() {
+                override fun getCount() = keys.size
+                override fun getItem(p: Int) = keys[p]
+                override fun getItemId(p: Int) = p.toLong()
+                override fun getView(p: Int, cv: View?, parent: ViewGroup): View {
+                    val tv = (cv as? TextView) ?: TextView(this@MainActivity).apply {
+                        gravity = Gravity.CENTER; setTextColor(Color.WHITE); textSize = 20f
+                        setPadding(0, dp(10), 0, dp(10)); isFocusable = false; isClickable = false
+                        background = GradientDrawable().apply {
+                            setColor(Color.parseColor("#2a2a3a")); cornerRadius = dp(8).toFloat() }
+                    }
+                    tv.text = keys[p]; return tv
                 }
-            }.setNegativeButton("取消", null).show()
+            }
+            setOnItemClickListener { _, _, pos, _ ->
+                when (keys[pos]) {
+                    "退格" -> if (query.isNotEmpty()) query = query.dropLast(1)
+                    "清空" -> query = ""
+                    else -> if (query.length < 12) query += keys[pos].lowercase()
+                }
+                onQueryChanged()
+            }
+        }
+        panel.addView(kb, LinearLayout.LayoutParams(-1, dp(210)))
+        panel.tag = kb
+        return panel
+    }
+
+    private fun hideSearch() { searchPanel?.visibility = View.GONE }
+    private fun showSearch() {
+        mode = "search"; query = ""
+        detailPanel.visibility = View.GONE; grid.visibility = View.VISIBLE
+        searchPanel?.visibility = View.VISIBLE
+        queryLabel?.text = "首字母搜索：输入剧名首字母，如 dpcq = 斗破苍穹"
+        status.text = "字母键盘选字 · 下键到结果 · 返回键关闭搜索"
+        (searchPanel?.tag as? GridView)?.post { (searchPanel?.tag as GridView).requestFocus() }
+    }
+
+    private val debounce = Runnable { runSearch() }
+    private fun onQueryChanged() {
+        queryLabel?.text = if (query.isEmpty()) "首字母搜索：输入剧名首字母，如 dpcq = 斗破苍穹"
+            else "首字母：${query.uppercase()}"
+        handler.removeCallbacks(debounce)
+        if (query.isEmpty()) { searchSeq++; return }
+        // 本地索引即时出结果，接口结果随后合并
+        showGrid(localMatch(query), "首字母「${query.uppercase()}」本地结果…")
+        searchPanel?.visibility = View.VISIBLE
+        handler.postDelayed(debounce, 350)
+    }
+    private fun localMatch(q: String): List<Item> {
+        val snapshot = synchronized(indexItems) { indexItems.values.toList() }
+        return snapshot.map { it to Pinyin.score(it.name, q) }
+            .filter { it.second > 0 }.sortedByDescending { it.second }
+            .map { it.first }.take(30)
+    }
+    private fun runSearch() {
+        val q = query; if (q.isEmpty()) return
+        searchCache[q]?.let { showGrid(it, "首字母「${q.uppercase()}」· ${it.size} 部"); searchPanel?.visibility = View.VISIBLE; return }
+        val seq = ++searchSeq
+        apiPool.execute {
+            // 本地首字母匹配与接口搜索并行，合并去重（本地优先）
+            val local = localMatch(q)
+            val remote = try { Api.search(q) } catch (e: Exception) { emptyList() }
+            val merged = (local + remote).distinctBy { it.id }.take(30)
+            feedIndex(remote); searchCache[q] = merged
+            runOnUiThread {
+                if (seq != searchSeq || q != query || mode != "search") return@runOnUiThread
+                showGrid(merged, if (merged.isEmpty()) "没找到「${q.uppercase()}」，换几个首字母试试"
+                    else "首字母「${q.uppercase()}」· ${merged.size} 部")
+                searchPanel?.visibility = View.VISIBLE
+            }
+        }
     }
 
     private fun openDetail(item: Item) {
@@ -325,7 +447,9 @@ class MainActivity : Activity() {
     }
 
     override fun onBackPressed() {
-        if (detailPanel.visibility == View.VISIBLE) {
+        if (searchPanel?.visibility == View.VISIBLE && detailPanel.visibility != View.VISIBLE) {
+            hideSearch(); loadLatest()
+        } else if (detailPanel.visibility == View.VISIBLE) {
             detailPanel.visibility = View.GONE; grid.visibility = View.VISIBLE
             status.text = ""; grid.post { grid.requestFocus(); grid.setSelection(selectedPos) }
         } else super.onBackPressed()
