@@ -176,7 +176,10 @@ class MainActivity : Activity() {
                 val today = SimpleDateFormat("MM-dd", Locale.CHINA).format(Date())
                 // 今日国漫只显示今日更新的国漫：只取国漫分类、只留今日更新，
                 // 非今日/剧场版/电影全过滤；今日不足只显示有的，不拿旧内容或全站最新凑数
-                val gm = try { f1.get() } catch (e: Exception) { emptyList() }
+                // 国漫分类按更新时间拉前 2 页，今日更新的都在前面
+                val gm = if (guoman == null) emptyList() else try {
+                    Api.videos(guoman.id, 1, "time") + Api.videos(guoman.id, 2, "time")
+                } catch (e: Exception) { emptyList() }
                 feedIndex(gm)
                 val full = SimpleDateFormat("yyyy-MM-dd", Locale.CHINA).format(Date())
                 val items = if (guoman == null) emptyList() else gm.filter {
