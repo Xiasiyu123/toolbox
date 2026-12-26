@@ -101,15 +101,14 @@ class MainActivity : Activity() {
             override fun onItemSelected(parent: AdapterView<*>?, view: View?, pos: Int, id: Long) {
                 selectedPos = pos
                 // 焦点接近底部就预加载下一页（遥控器翻页不靠触摸滚动事件）
-                if (pos >= currentItems.size - 12 && (mode == "latest" || mode == "channel")) loadMore()
+                if (pos >= currentItems.size - 12 && mode == "channel") loadMore()
             }
             override fun onNothingSelected(parent: AdapterView<*>?) {}
         }
         grid.setOnScrollListener(object : AbsListView.OnScrollListener {
             override fun onScrollStateChanged(v: AbsListView?, s: Int) {}
             override fun onScroll(v: AbsListView?, first: Int, count: Int, total: Int) {
-                if (total > 0 && first + count >= total - 6 &&
-                    (mode == "latest" || mode == "channel")) loadMore()
+                if (total > 0 && first + count >= total - 6 && mode == "channel") loadMore()
             }
         })
         buildTopBar()
@@ -175,16 +174,20 @@ class MainActivity : Activity() {
                 todayChannelId = guoman?.id ?: ""
                 val week = arrayOf("周日","周一","周二","周三","周四","周五","周六")[Calendar.getInstance().get(Calendar.DAY_OF_WEEK) - 1]
                 val today = SimpleDateFormat("MM-dd", Locale.CHINA).format(Date())
-                // 国漫按更新时间 + 全站最新并行
-                val f1 = apiPool.submit<List<Item>> { if (guoman != null) Api.videos(guoman.id, 1, "time") else Api.latest(1) }
-                val f2 = apiPool.submit<List<Item>> { Api.latest(1) }
+                // 今日国漫只显示今日更新的国漫：只取国漫分类、只留今日更新，
+                // 非今日/剧场版/电影全过滤；今日不足只显示有的，不拿旧内容或全站最新凑数
                 val gm = try { f1.get() } catch (e: Exception) { emptyList() }
-                val all = try { f2.get() } catch (e: Exception) { emptyList() }
-                feedIndex(gm); feedIndex(all)
-                val todayItems = gm.filter { it.updated.contains(today) || it.updated.contains(week) }
-                val items = if (todayItems.isNotEmpty()) todayItems else gm.ifEmpty { all }
+                feedIndex(gm)
+                val full = SimpleDateFormat("yyyy-MM-dd", Locale.CHINA).format(Date())
+                val items = if (guoman == null) emptyList() else gm.filter {
+                    (it.updated.contains(today) || it.updated.contains(full) ||
+                        it.updated.contains(week) || it.updated.contains("今天")) &&
+                    !it.name.contains("剧场版") && !it.remark.contains("剧场版") &&
+                    !it.name.contains("电影版")
+                }.distinctBy { it.id }
                 runOnUiThread { buildTopBar(); showGrid(items,
-                    "今日国漫更新 · $week" + if (todayItems.isEmpty()) "（按更新时间）" else "") }
+                    if (items.isEmpty()) "今日（$week）暂无国漫更新"
+                    else "今日国漫更新 · $week · ${items.size} 部") }
             } catch (e: Exception) { runOnUiThread { status.text = "加载失败：${e.message}（检查网络后重试）" } }
         }
     }
