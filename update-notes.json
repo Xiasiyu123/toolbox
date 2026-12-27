@@ -1,13 +1,13 @@
 {
   "coda": {
     "date": "2026-12-27",
-    "notes": "Coda 1.2.2：修复同版本误报更新（1.2.1 弹 1.2.1）——更新判断改按版本号/构建号比对，不再看每次编译都刷新的时间；无关重编不再弹窗，每日首次检查同理。CarPlay 权限声明保留（需证书描述文件含该权限才生效）。",
+    "notes": "Coda 修复同版本误报更新（1.2.1 弹 1.2.1）——更新判断改按版本号/构建号比对，不再看每次编译都刷新的时间；无关重编不再弹窗，每日首次检查同理。CarPlay 权限声明保留（需证书描述文件含该权限才生效）。",
     "updatedAt": "2026-12-26T14:51:34Z",
     "downloads": {
       "ios": "https://gh-proxy.com/https://github.com/Xiasiyu123/toolbox/releases/download/latest/Coda-iOS.ipa",
-      "mac": "https://gh-proxy.com/https://github.com/Xiasiyu123/toolbox/releases/download/latest/Coda-Mac-1.2.2-toolbox.zip"
+      "mac": "https://gh-proxy.com/https://github.com/Xiasiyu123/toolbox/releases/download/latest/Coda-Mac-1.2.1-toolbox.zip"
     },
-    "version": "1.2.2"
+    "version": "1.2.1"
   },
   "zhuigeman": {
     "date": "2026-12-24",
