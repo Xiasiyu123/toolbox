@@ -1,1 +1,48 @@
-{"coda":{"date":"2026-12-27","notes":"Coda 修复同版本误报更新（1.2.1 弹 1.2.1）——更新判断改按版本号/构建号比对，不再看每次编译都刷新的时间；无关重编不再弹窗，每日首次检查同理。CarPlay 权限声明保留（需证书描述文件含该权限才生效）。","updatedAt":"2026-12-27T11:29:57Z","downloads":{"ios":"https://gh-proxy.com/https://github.com/Xiasiyu123/toolbox/releases/download/latest/Coda-iOS.ipa","mac":"https://gh-proxy.com/https://github.com/Xiasiyu123/toolbox/releases/download/latest/Coda-Mac-1.2.1-toolbox.zip"},"version":"1.2.1","build":"202612271104"},"zhuigeman":{"date":"2026-12-24","notes":"追个漫 1.0.5：搜索页改为独立全屏呈现，修复搜索完跳回原始搜索画面、返回才显示结果；搜索记录保留。","updatedAt":"2026-12-27T11:29:57Z","downloads":{"ios":"https://gh-proxy.com/https://github.com/Xiasiyu123/toolbox/releases/download/latest/zhuigeman-iOS.ipa","mac":"https://gh-proxy.com/https://github.com/Xiasiyu123/toolbox/releases/download/latest/zhuigeman-Mac.dmg"},"version":"1.0.5"},"zhuigeman-tv":{"date":"2026-12-26","notes":"追个漫安卓 TV 版 1.0.10：搜索选片后返回恢复拼音搜索页（保留字母/结果/选中位置）；首字母搜索只返回精确匹配（模糊过滤）；今日国漫只显示今日更新国漫（非今日/剧场版过滤，不凑数）；播放全程禁止息屏（挡电视屏保，暂停/播完/退出释放）。","downloads":{"apk":"https://gh-proxy.com/https://github.com/Xiasiyu123/toolbox/releases/download/latest/zhuigeman-tv.apk"},"versionCode":11,"versionName":"1.0.10"},"coda-android":{"date":"2026-12-21","version":"2.2.2","notes":"Coda 安卓版 2.2.2：修复关于页版本号显示旧版（改从包内读取，与安装包一致）；更新下载改多通道并行竞速（镜像+直连同时下、先完成用谁、校验完整性），进度显示最快通道速度。","downloads":{"apk":"https://gh-proxy.com/https://github.com/Xiasiyu123/toolbox/releases/download/latest/Coda-Android.apk"}},"tv-launcher":{"date":"2026-12-24","notes":"液态桌面 1.1.0：主页按 HaloTV 5.0 界面改版——底部玻璃底栏（4-8 个应用、长方形/圆角正方形/圆形图标、驼峰跟随焦点、名称气泡）、神奇 App 效果（壁纸配色随选中应用主色变化）、第二排预览、上键全部应用、下键控制中心、翻页时钟/壁纸续播屏保；设置页改 Aerial 风左右分栏。手机上传/本地壁纸、内置主题、长按置顶隐藏全部保留，壁纸三模式可切。覆盖安装即可，雷鸟用多屏互动推送。","downloads":{"apk":"https://gh-proxy.com/https://github.com/Xiasiyu123/toolbox/releases/download/latest/kan-tv-launcher.apk"},"versionCode":2,"versionName":"1.1.0"}}
+{
+  "coda": {
+    "date": "2026-12-27",
+    "notes": "Coda 修复同版本误报更新（1.2.1 弹 1.2.1）——更新判断改按版本号/构建号比对，不再看每次编译都刷新的时间；无关重编不再弹窗，每日首次检查同理。CarPlay 权限声明保留（需证书描述文件含该权限才生效）。",
+    "updatedAt": "2026-12-27T11:29:57Z",
+    "downloads": {
+      "ios": "https://gh-proxy.com/https://github.com/Xiasiyu123/toolbox/releases/download/latest/Coda-iOS.ipa",
+      "mac": "https://gh-proxy.com/https://github.com/Xiasiyu123/toolbox/releases/download/latest/Coda-Mac-1.2.1-toolbox.zip"
+    },
+    "version": "1.2.1"
+  },
+  "zhuigeman": {
+    "date": "2026-12-24",
+    "notes": "追个漫 1.0.5：搜索页改为独立全屏呈现，修复搜索完跳回原始搜索画面、返回才显示结果；搜索记录保留。",
+    "updatedAt": "2026-12-27T11:29:57Z",
+    "downloads": {
+      "ios": "https://gh-proxy.com/https://github.com/Xiasiyu123/toolbox/releases/download/latest/zhuigeman-iOS.ipa",
+      "mac": "https://gh-proxy.com/https://github.com/Xiasiyu123/toolbox/releases/download/latest/zhuigeman-Mac.dmg"
+    },
+    "version": "1.0.5"
+  },
+  "zhuigeman-tv": {
+    "date": "2026-12-26",
+    "notes": "追个漫安卓 TV 版 1.0.10：搜索选片后返回恢复拼音搜索页（保留字母/结果/选中位置）；首字母搜索只返回精确匹配（模糊过滤）；今日国漫只显示今日更新国漫（非今日/剧场版过滤，不凑数）；播放全程禁止息屏（挡电视屏保，暂停/播完/退出释放）。",
+    "downloads": {
+      "apk": "https://gh-proxy.com/https://github.com/Xiasiyu123/toolbox/releases/download/latest/zhuigeman-tv.apk"
+    },
+    "versionCode": 11,
+    "versionName": "1.0.10"
+  },
+  "coda-android": {
+    "date": "2026-12-21",
+    "version": "2.2.2",
+    "notes": "Coda 安卓版 2.2.2：修复关于页版本号显示旧版（改从包内读取，与安装包一致）；更新下载改多通道并行竞速（镜像+直连同时下、先完成用谁、校验完整性），进度显示最快通道速度。",
+    "downloads": {
+      "apk": "https://gh-proxy.com/https://github.com/Xiasiyu123/toolbox/releases/download/latest/Coda-Android.apk"
+    }
+  },
+  "tv-launcher": {
+    "date": "2026-12-24",
+    "notes": "液态桌面 1.1.0：主页按 HaloTV 5.0 界面改版——底部玻璃底栏（4-8 个应用、长方形/圆角正方形/圆形图标、驼峰跟随焦点、名称气泡）、神奇 App 效果（壁纸配色随选中应用主色变化）、第二排预览、上键全部应用、下键控制中心、翻页时钟/壁纸续播屏保；设置页改 Aerial 风左右分栏。手机上传/本地壁纸、内置主题、长按置顶隐藏全部保留，壁纸三模式可切。覆盖安装即可，雷鸟用多屏互动推送。",
+    "downloads": {
+      "apk": "https://gh-proxy.com/https://github.com/Xiasiyu123/toolbox/releases/download/latest/kan-tv-launcher.apk"
+    },
+    "versionCode": 2,
+    "versionName": "1.1.0"
+  }
+}
