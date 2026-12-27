@@ -56,6 +56,8 @@ enum ReleaseChecker {
         let updatedAt: Date?
         /// 本次更新说明(update-notes.json 的 coda 段)。
         var notes: String = ""
+        /// 远端构建号(update-notes.json coda.build, 与 CFBundleVersion 同格式)。
+        var build: String = ""
     }
 
     static var currentVersion: String {
@@ -69,7 +71,7 @@ enum ReleaseChecker {
     /// 本平台在 toolbox latest 里的附件名。
     static var assetName: String {
         #if os(macOS)
-        return "Coda-Mac-1.2.1-toolbox.zip"
+        return "Coda-Mac-1.2.2-toolbox.zip"
         #else
         return "Coda-iOS.ipa"
         #endif
@@ -103,8 +105,8 @@ enum ReleaseChecker {
             guard let data = await fetchData(channel),
                   let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                   let section = obj["coda"] as? [String: Any] else { continue }
-            // CDN 可能缓存旧版(无 updatedAt), 继续试下一通道找新版
-            if section["updatedAt"] is String { return section }
+            // CDN 可能缓存旧版(无 build), 继续试下一通道找新版
+            if section["build"] is String { return section }
             if fallback == nil { fallback = section }
         }
         return fallback
@@ -113,22 +115,19 @@ enum ReleaseChecker {
     static func latest() async throws -> Release {
         // 通道一: update-notes.json 镜像
         if let section = await fetchNotesSection(),
-           let updatedRaw = section["updatedAt"] as? String,
-           let updatedAt = ISO8601DateFormatter().date(from: updatedRaw),
            let downloads = section["downloads"] as? [String: Any] {
+            let updatedAt = (section["updatedAt"] as? String).flatMap { ISO8601DateFormatter().date(from: $0) }
             #if os(macOS)
             let urlRaw = downloads["mac"] as? String
             #else
             let urlRaw = downloads["ios"] as? String
             #endif
             if let urlRaw, let assetURL = URL(string: urlRaw) {
-                let fmt = DateFormatter()
-                fmt.locale = Locale(identifier: "zh_CN")
-                fmt.dateFormat = "yyyy-MM-dd HH:mm"
-                return Release(version: "\(currentVersion)（\(fmt.string(from: updatedAt)) 更新）",
+                return Release(version: section["version"] as? String ?? currentVersion,
                                url: URL(string: "https://github.com/Xiasiyu123/toolbox/releases/tag/latest")!,
                                ipaURL: await fastestDownloadURL(assetURL), updatedAt: updatedAt,
-                               notes: section["notes"] as? String ?? "")
+                               notes: section["notes"] as? String ?? "",
+                               build: section["build"] as? String ?? "")
             }
         }
         // 通道二: GitHub API
@@ -139,17 +138,13 @@ enum ReleaseChecker {
             let asset = assets.first { ($0["name"] as? String) == assetName }
             let assetURL = (asset?["browser_download_url"] as? String).flatMap(URL.init)
             let updatedAt = (asset?["updated_at"] as? String).flatMap { ISO8601DateFormatter().date(from: $0) }
-            var version = currentVersion
-            if let updatedAt {
-                let fmt = DateFormatter()
-                fmt.locale = Locale(identifier: "zh_CN")
-                fmt.dateFormat = "yyyy-MM-dd HH:mm"
-                version = "\(currentVersion)（\(fmt.string(from: updatedAt)) 更新）"
-            }
-            let notes = await fetchNotesSection()?["notes"] as? String ?? ""
+            let section = await fetchNotesSection()
+            let version = section?["version"] as? String ?? currentVersion
+            let notes = section?["notes"] as? String ?? ""
             var fastURL: URL? = nil
             if let assetURL { fastURL = await fastestDownloadURL(assetURL) }
-            return Release(version: version, url: url, ipaURL: fastURL, updatedAt: updatedAt, notes: notes)
+            return Release(version: version, url: url, ipaURL: fastURL, updatedAt: updatedAt, notes: notes,
+                           build: section?["build"] as? String ?? "")
         }
         throw UpdateError.unreachable
     }
@@ -188,11 +183,16 @@ enum ReleaseChecker {
         }
     }
 
-    /// 附件比本机构建新(留 1 小时容差, 避免同版附件上传晚于编译误报)。
+    /// 是否真有新版: 先比版本号, 同版本再比构建号。
+    /// 不再用附件 updatedAt 判断——workflow 每次刷新都会改它,
+    /// 同版本重编也会误报(2026-12-27 Kan 截图 1.2.1 弹 1.2.1)。
+    /// 无远端构建号时同版本不弹, 宁可漏报不误报。
     static func hasUpdate(_ release: Release) -> Bool {
-        guard let updatedAt = release.updatedAt, release.ipaURL != nil else { return false }
-        guard let buildDate = buildDate(from: currentBuild) else { return true }
-        return updatedAt.timeIntervalSince(buildDate) > 3600
+        guard release.ipaURL != nil else { return false }
+        if isNewer(release.version, than: currentVersion) { return true }
+        guard release.version == currentVersion,
+              let remote = Int64(release.build), let local = Int64(currentBuild) else { return false }
+        return remote > local
     }
 
     static func buildDate(from build: String) -> Date? {
@@ -241,7 +241,7 @@ edit("Sources/Coda/Features/Pages/IOSUpdater.swift", [
                     showSheet = true""",
      """                    phase = .available(latest)
                     let dismissedKey = "coda.update.dismissedVersion"
-                    let versionKey = "\\(latest.version)-\\(latest.updatedAt?.timeIntervalSince1970 ?? 0)"
+                    let versionKey = "\\(latest.version)-\\(latest.build)"
                     if interactive || UserDefaults.standard.string(forKey: dismissedKey) != versionKey {
                         showSheet = true
                     }"""),
@@ -249,7 +249,7 @@ edit("Sources/Coda/Features/Pages/IOSUpdater.swift", [
     ("                laterButton",
      """                laterButton
                 Button("不再提醒") {
-                    let versionKey = "\\(release.version)-\\(release.updatedAt?.timeIntervalSince1970 ?? 0)"
+                    let versionKey = "\\(release.version)-\\(release.build)"
                     UserDefaults.standard.set(versionKey, forKey: "coda.update.dismissedVersion")
                     IOSUpdater.shared.showSheet = false
                     dismiss()
@@ -336,7 +336,7 @@ final class UpdaterManager: ObservableObject {
             do {
                 let latest = try await ReleaseChecker.latest()
                 let dismissedKey = "coda.update.dismissedVersion"
-                let versionKey = "\\(latest.version)-\\(latest.updatedAt?.timeIntervalSince1970 ?? 0)"
+                let versionKey = "\\(latest.version)-\\(latest.build)"
                 if ReleaseChecker.hasUpdate(latest),
                    interactive || UserDefaults.standard.string(forKey: dismissedKey) != versionKey {
                     RunLog.info(.update, "发现新版本 \\(latest.version)")
