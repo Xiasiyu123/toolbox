@@ -929,4 +929,120 @@ with open(_gen / "CodaIOS-CarPlay.entitlements", "wb") as _f:
 )
 print("patched CarPlay overlay (entitlement + scene)")
 
+# 14) CarPlay 歌词大字在其他手机不触发(Kan 2026-12-28, 只修 iOS):
+# 根源两层: ① isCarPlay 只认 CarPlayConnector.isConnected, 那要
+# CarPlay 场景连上才为 true, P12 描述文件无 carplay-audio 权限时
+# 场景永远连不上; ② 车载歌词开关 carBluetoothLyricsEnabled 新装
+# 默认 false。Kan 自己手机开过该开关(存量设置)所以正常, 新手机
+# 两条都不满足, 歌词/歌名不互换。改法(与第 8 节自动播放同一套
+# 多路检测): CarPlay 场景 / carAudio 路线 / 车载蓝牙分类 / 外接屏
+# / 车载设备名任一命中即视为连车机, 强制歌词大字 .title, 不再
+# 依赖 carBluetoothLyricsEnabled、carPlayNowPlayingLyricsEnabled
+# 与 enhancedFeaturesEnabled 的存量设置; 断开后走原设置恢复。
+# Mac 无车机, 检测恒 false, 行为不变。
+_np = _np_path.read_text(encoding="utf-8")
+
+def _swap(old, new, count, label):
+    global _np
+    assert _np.count(old) == count, f"{label} 锚点数量 {_np.count(old)} != {count}"
+    _np = _np.replace(old, new)
+
+_swap("""        let isCarPlay: Bool = {
+            #if os(iOS)
+            return CarPlayConnector.shared.isConnected
+            #else
+            return false
+            #endif
+        }()""",
+      "        let isCarPlay = Self.isCarConnectedForLyrics()",
+      2, "isCarPlay 闭包")
+_swap("                let carPlay = CarPlayConnector.shared.isConnected",
+      "                let carPlay = Self.isCarConnectedForLyrics()",
+      1, "封面回调 carPlay")
+_swap("""        let isBluetoothOrCar = BluetoothAudioMonitor.shared.isRouteBluetoothOrCar
+            || (isCarPlay && settings.carPlayNowPlayingLyricsEnabled)""",
+      """        let isBluetoothOrCar = BluetoothAudioMonitor.shared.isRouteBluetoothOrCar
+            || isCarPlay""",
+      2, "isBluetoothOrCar")
+_swap("""        let effectiveCarLyricsEnabled = settings.enhancedFeaturesEnabled
+            && (settings.carBluetoothLyricsEnabled || (isCarPlay && settings.carPlayNowPlayingLyricsEnabled))""",
+      """        let effectiveCarLyricsEnabled = isCarPlay
+            || (settings.enhancedFeaturesEnabled && settings.carBluetoothLyricsEnabled)""",
+      2, "effectiveCarLyricsEnabled")
+_swap("                    isBluetoothOrCar: BluetoothAudioMonitor.shared.isRouteBluetoothOrCar || (carPlay && SettingsManager.shared.carPlayNowPlayingLyricsEnabled),",
+      "                    isBluetoothOrCar: BluetoothAudioMonitor.shared.isRouteBluetoothOrCar || carPlay,",
+      1, "封面回调 isBluetoothOrCar")
+_swap("        guard settings.enhancedFeaturesEnabled else { return nil }",
+      "        guard settings.enhancedFeaturesEnabled || isCarPlay else { return nil }",
+      1, "resolveLiveLyricContext 增强开关")
+_swap("        let carLyricsOn = settings.carBluetoothLyricsEnabled || (isCarPlay && settings.carPlayNowPlayingLyricsEnabled)",
+      "        let carLyricsOn = settings.carBluetoothLyricsEnabled || isCarPlay",
+      1, "carLyricsOn")
+_swap("        if isCarPlay && settings.carPlayNowPlayingLyricsEnabled && !BluetoothAudioMonitor.shared.isBluetoothConnected {",
+      "        if isCarPlay && !BluetoothAudioMonitor.shared.isBluetoothConnected {",
+      1, "CarPlay 歌词提前量")
+# 外接屏接入/断开也要刷新(路线不变时蓝牙监听不会触发)
+_swap("""        CarPlayConnector.shared.$isConnected
+            .removeDuplicates()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] connected in
+                guard let self else { return }
+                if connected, let player = self.player {
+                    self.forceRefresh(player: player)
+                }
+                self.refreshBluetoothLyricsState(immediate: true)
+            }
+            .store(in: &playbackStateCancellables)""",
+      """        CarPlayConnector.shared.$isConnected
+            .removeDuplicates()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] connected in
+                guard let self else { return }
+                if connected, let player = self.player {
+                    self.forceRefresh(player: player)
+                }
+                self.refreshBluetoothLyricsState(immediate: true)
+            }
+            .store(in: &playbackStateCancellables)
+        for name in [UIScreen.didConnectNotification, UIScreen.didDisconnectNotification] {
+            NotificationCenter.default.publisher(for: name)
+                .receive(on: DispatchQueue.main)
+                .sink { [weak self] _ in
+                    self?.refreshBluetoothLyricsState(immediate: true)
+                }
+                .store(in: &playbackStateCancellables)
+        }""",
+      1, "CarPlay 连接监听")
+# 多路车机检测 helper, 插在 refreshBluetoothLyricsState 前
+_swap("    func refreshBluetoothLyricsState(immediate: Bool = false) {",
+      '''    /// 是否连着车机(歌词大字触发用): CarPlay 场景、carAudio
+    /// 路线、车载蓝牙分类、外接屏、车载设备名多路检测。P12 无
+    /// CarPlay 权限时场景连不上, 只认场景会在新手机永不触发。
+    private static func isCarConnectedForLyrics() -> Bool {
+        #if os(iOS)
+        if CarPlayConnector.shared.isConnected { return true }
+        if BluetoothAudioMonitor.shared.isCarAudioConnected { return true }
+        if BluetoothAudioMonitor.shared.isBluetoothConnected,
+           BluetoothAudioMonitor.shared.activeDeviceKind == .car { return true }
+        if UIScreen.screens.count > 1 { return true }
+        let session = AVAudioSession.sharedInstance()
+        if session.currentRoute.outputs.contains(where: { $0.portType == .carAudio }) {
+            return true
+        }
+        if session.availableInputs?.contains(where: { $0.portType == .carAudio }) == true {
+            return true
+        }
+        let names = session.currentRoute.outputs.map { $0.portName.lowercased() }
+        let carHints = ["carplay", "carup", "diplay", "车载", "汽车", "车机"]
+        return names.contains { name in carHints.contains { name.contains($0) } }
+        #else
+        return false
+        #endif
+    }
+
+    func refreshBluetoothLyricsState(immediate: Bool = false) {''',
+      1, "车机检测 helper")
+_np_path.write_text(_np, encoding="utf-8")
+print("patched NowPlayingManager.swift (CarPlay 歌词多路检测强制触发)")
+
 print("Coda 更新通道补丁完成")

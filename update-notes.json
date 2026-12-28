@@ -1,7 +1,7 @@
 {
   "coda": {
-    "date": "2026-12-27",
-    "notes": "Coda 修复同版本误报更新（1.2.1 弹 1.2.1）——更新判断改按版本号/构建号比对，不再看每次编译都刷新的时间；无关重编不再弹窗，每日首次检查同理。CarPlay 权限声明保留（需证书描述文件含该权限才生效）。",
+    "date": "2026-12-28",
+    "notes": "Coda iOS 修复 CarPlay 歌词大字在新手机不触发：车机检测改多路（CarPlay 场景/carAudio 路线/车载蓝牙/外接屏/车载设备名），连车机即强制歌词大字在上、歌名歌手小字在下，不再依赖车载歌词开关的存量设置；断开恢复。只改 iOS。",
     "updatedAt": "2026-12-27T11:29:57Z",
     "downloads": {
       "ios": "https://gh-proxy.com/https://github.com/Xiasiyu123/toolbox/releases/download/latest/Coda-iOS.ipa",
