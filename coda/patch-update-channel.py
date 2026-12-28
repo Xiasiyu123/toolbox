@@ -1048,3 +1048,4 @@ print("patched NowPlayingManager.swift (CarPlay 歌词多路检测强制触发)"
 print("Coda 更新通道补丁完成")
 
 # 2026-12-28 重新触发编译（macos-26 排队 15 分钟被容量取消，未拿到机器）
+# 2026-12-28 再次重新触发编译（macos-26 第二次容量取消）
