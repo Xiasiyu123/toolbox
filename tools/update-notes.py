@@ -20,13 +20,14 @@ m = re.search(r"MARKETING_VERSION = ([0-9.]+);", pbx)
 if m:
     sec["version"] = m.group(1)
 coda = data.setdefault("coda", {})
-version = coda.get("version") or os.environ.get("CODA_VERSION", "1.2.1")
+_vf = p.parent / "coda" / "VERSION"
+version = _vf.read_text(encoding="utf-8").strip() if _vf.exists() else (coda.get("version") or "1.2.1")
 build = os.environ.get("CODA_BUILD_NUMBER", "")
-if build and not coda.get("build"):
+if build and (not coda.get("build") or coda.get("version") != version):
     coda["build"] = build
     coda["updatedAt"] = now
 coda["version"] = version
-coda["downloads"] = {"ios": base + "Coda-iOS.ipa", "mac": base + f"Coda-Mac-{version}-toolbox.zip"}
+coda["downloads"] = {"ios": base + "Coda-iOS.ipa", "mac": base + "Coda-Mac-1.2.1-toolbox.zip"}
 coda.setdefault("date", now[:10]); coda.setdefault("notes", "")
 p.write_text(json.dumps(data, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
 print("update-notes.json coda", version, coda.get("build"))

@@ -71,7 +71,7 @@ enum ReleaseChecker {
     /// 本平台在 toolbox latest 里的附件名。
     static var assetName: String {
         #if os(macOS)
-        return "Coda-Mac-1.2.1-toolbox.zip"
+        return "Coda-Mac-1.2.1-toolbox.zip"  # workflow 无权限改名, 文件名保持
         #else
         return "Coda-iOS.ipa"
         #endif
@@ -1044,6 +1044,52 @@ _swap("    func refreshBluetoothLyricsState(immediate: Bool = false) {",
       1, "车机检测 helper")
 _np_path.write_text(_np, encoding="utf-8")
 print("patched NowPlayingManager.swift (CarPlay 歌词多路检测强制触发)")
+
+# 15) 版本号递增(Kan 2026-12-28: 每次更新版本号往后加):
+# 单一来源 coda/VERSION, patch 写进 iOS Info.plist(覆盖 workflow
+# 写死的 MARKETING_VERSION)与 Mac build-app.sh, update-notes 同步。
+_version = (pathlib.Path(__file__).resolve().parent / "VERSION").read_text(encoding="utf-8").strip()
+for _plist in [_cfg / "Info.plist", _gen / "Info-CarPlay.plist"]:
+    with open(_plist, "rb") as _f:
+        _d = plistlib.load(_f)
+    _d["CFBundleShortVersionString"] = _version
+    with open(_plist, "wb") as _f:
+        plistlib.dump(_d, _f)
+edit("Scripts/build-app.sh", [
+    ('[ -n "$ENV_MARKETING_VERSION" ] && MARKETING_VERSION="$ENV_MARKETING_VERSION"',
+     f'MARKETING_VERSION="{_version}"  # toolbox coda/VERSION 单一来源'),
+])
+print("patched version", _version)
+
+# 16) 当天首次启动自动查更新(Kan 2026-12-28): 原逻辑被
+# settings.autoCheckUpdates 存量 false 挡住(默认改 true 只对新装
+# 生效), 去掉设置门, 每天节流在 IOSUpdater.check 内; 有新版才弹,
+# 弹窗加右上角关闭按钮(以后再说/不再提醒已有, 下滑也可关)。
+edit("Sources/Coda/Features/IOSMainWindow.swift", [
+    ("""                if settings.autoCheckUpdates {
+                    IOSUpdater.shared.check(interactive: false)
+                }""",
+     "                IOSUpdater.shared.check(interactive: false)"),
+])
+edit("Sources/Coda/Features/Pages/IOSUpdater.swift", [
+    ("""    var body: some View {
+        VStack(spacing: 22) {""",
+     """    var body: some View {
+        VStack(spacing: 22) {
+            HStack {
+                Spacer()
+                Button {
+                    IOSUpdater.shared.showSheet = false
+                    dismiss()
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 24)).foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("关闭")
+            }"""),
+    (".presentationDetents([.height(360)])", ".presentationDetents([.height(460), .large])"),
+])
 
 print("Coda 更新通道补丁完成")
 
