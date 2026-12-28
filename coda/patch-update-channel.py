@@ -1046,3 +1046,5 @@ _np_path.write_text(_np, encoding="utf-8")
 print("patched NowPlayingManager.swift (CarPlay 歌词多路检测强制触发)")
 
 print("Coda 更新通道补丁完成")
+
+# 2026-12-28 重新触发编译（macos-26 排队 15 分钟被容量取消，未拿到机器）
