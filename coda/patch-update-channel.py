@@ -71,7 +71,7 @@ enum ReleaseChecker {
     /// 本平台在 toolbox latest 里的附件名。
     static var assetName: String {
         #if os(macOS)
-        return "Coda-Mac-1.2.1-toolbox.zip"  // workflow 无权限改名, 文件名保持
+        return "Coda-Mac-\(currentVersion)-toolbox.zip"
         #else
         return "Coda-iOS.ipa"
         #endif

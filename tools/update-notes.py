@@ -27,7 +27,7 @@ if build and (not coda.get("build") or coda.get("version") != version):
     coda["build"] = build
     coda["updatedAt"] = now
 coda["version"] = version
-coda["downloads"] = {"ios": base + "Coda-iOS.ipa", "mac": base + "Coda-Mac-1.2.1-toolbox.zip"}
+coda["downloads"] = {"ios": base + "Coda-iOS.ipa", "mac": base + f"Coda-Mac-{version}-toolbox.zip"}
 coda.setdefault("date", now[:10]); coda.setdefault("notes", "")
 p.write_text(json.dumps(data, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
 print("update-notes.json coda", version, coda.get("build"))
