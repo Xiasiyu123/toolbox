@@ -1058,7 +1058,11 @@ for _plist in [_cfg / "Info.plist", _gen / "Info-CarPlay.plist"]:
 edit("Scripts/build-app.sh", [
     ('[ -n "$ENV_MARKETING_VERSION" ] && MARKETING_VERSION="$ENV_MARKETING_VERSION"',
      f'MARKETING_VERSION="{_version}"  # toolbox coda/VERSION 单一来源'),
-    # 编译失败把 error 行打成 GitHub 标注(日志接口无权限时也能看根源; 2026-12-29 再次重新触发编译)
+    # 编译失败把 error 行打成 GitHub 标注(日志接口无权限时也能看根源)
+    ("set -euo pipefail",
+     """set -euo pipefail
+exec > >(tee /tmp/coda-build-app.log) 2>&1
+trap 'rc=$?; sleep 1; if [ $rc -ne 0 ]; then grep -E "error:|ERROR|fatal" /tmp/coda-build-app.log | tail -8 | while IFS= read -r line; do echo "::error::${line//%/%25}"; done; tail -3 /tmp/coda-build-app.log | while IFS= read -r line; do echo "::error::TAIL ${line//%/%25}"; done; fi' EXIT"""),
     ('''  swift build -c "$CONF" ${EXTRA_FLAGS[@]+"${EXTRA_FLAGS[@]}"} \\
     ${triple_flags[@]+"${triple_flags[@]}"} --product "$APP_NAME"''',
      '''  if ! swift build -c "$CONF" ${EXTRA_FLAGS[@]+"${EXTRA_FLAGS[@]}"} \\
