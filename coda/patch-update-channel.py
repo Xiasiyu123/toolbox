@@ -1058,6 +1058,16 @@ for _plist in [_cfg / "Info.plist", _gen / "Info-CarPlay.plist"]:
 edit("Scripts/build-app.sh", [
     ('[ -n "$ENV_MARKETING_VERSION" ] && MARKETING_VERSION="$ENV_MARKETING_VERSION"',
      f'MARKETING_VERSION="{_version}"  # toolbox coda/VERSION 单一来源'),
+    # 编译失败把 error 行打成 GitHub 标注(日志接口无权限时也能看根源)
+    ('''  swift build -c "$CONF" ${EXTRA_FLAGS[@]+"${EXTRA_FLAGS[@]}"} \\
+    ${triple_flags[@]+"${triple_flags[@]}"} --product "$APP_NAME"''',
+     '''  if ! swift build -c "$CONF" ${EXTRA_FLAGS[@]+"${EXTRA_FLAGS[@]}"} \\
+    ${triple_flags[@]+"${triple_flags[@]}"} --product "$APP_NAME" > /tmp/coda-mac-build.log 2>&1; then
+    grep -E "error:|fatal error|Undefined symbols|^ld: " /tmp/coda-mac-build.log | head -8 | while IFS= read -r line; do echo "::error::${line//%/%25}"; done
+    tail -3 /tmp/coda-mac-build.log | while IFS= read -r line; do echo "::error::TAIL ${line//%/%25}"; done
+    exit 1
+  fi
+  tail -5 /tmp/coda-mac-build.log'''),
 ])
 print("patched version", _version)
 
