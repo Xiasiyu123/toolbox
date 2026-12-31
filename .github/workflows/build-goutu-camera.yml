@@ -1,0 +1,61 @@
+name: 编译构图相机 iOS
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'ai-camera/**'
+      - '.github/workflows/build-goutu-camera.yml'
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - name: 拉取工具箱
+        uses: actions/checkout@v4
+
+      - name: 克隆上游 FrameHero 并覆盖改动
+        run: |
+          git clone --depth 1 https://github.com/xbcmz/FrameHero.git upstream
+          cp -R ai-camera/overlay/FrameHero/. upstream/FrameHero/
+          grep -A1 CFBundleDisplayName upstream/FrameHero/Info.plist
+          grep -rn "构图好了，可以拍" upstream/FrameHero/Core/Composition/GuidanceResult.swift
+          grep -rn "RuleOfThirdsGrid" upstream/FrameHero/Features/Capture/Components/CameraPreviewSection.swift | head -3
+
+      - name: 编译未签名 App
+        working-directory: upstream
+        run: |
+          xcodebuild -project FrameHero.xcodeproj -target FrameHero \
+            -configuration Release -sdk iphoneos \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
+            SYMROOT="$PWD/build" build
+
+      - name: 打包 IPA 并验包
+        working-directory: upstream
+        run: |
+          APP=$(find build -name "*.app" -maxdepth 3 | head -1)
+          echo "App: $APP"
+          /usr/libexec/PlistBuddy -c "Print CFBundleDisplayName" "$APP/Info.plist"
+          /usr/libexec/PlistBuddy -c "Print CFBundleShortVersionString" "$APP/Info.plist"
+          /usr/libexec/PlistBuddy -c "Print CFBundleVersion" "$APP/Info.plist"
+          /usr/libexec/PlistBuddy -c "Print CFBundleIdentifier" "$APP/Info.plist"
+          strings "$APP/FrameHero" | grep -m1 "构图好了，可以拍"
+          mkdir -p Payload
+          cp -R "$APP" Payload/
+          zip -qry goutu-camera.ipa Payload
+          ls -lh goutu-camera.ipa
+
+      - name: 上传到 latest Release
+        working-directory: upstream
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload latest goutu-camera.ipa --clobber --repo "$GITHUB_REPOSITORY"
+
+      - name: 上传构建产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: goutu-camera-ipa
+          path: upstream/goutu-camera.ipa
