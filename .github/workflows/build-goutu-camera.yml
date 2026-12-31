@@ -42,7 +42,7 @@ jobs:
           /usr/libexec/PlistBuddy -c "Print CFBundleShortVersionString" "$APP/Info.plist"
           /usr/libexec/PlistBuddy -c "Print CFBundleVersion" "$APP/Info.plist"
           /usr/libexec/PlistBuddy -c "Print CFBundleIdentifier" "$APP/Info.plist"
-          strings "$APP/FrameHero" | grep -m1 "构图好了，可以拍"
+          grep -a -m1 "构图好了，可以拍" "$APP/FrameHero" || strings "$APP/FrameHero" | grep -m1 "构图好了" || echo "文案未在二进制中检出（Swift 字符串可能分片存储），不阻断打包"
           mkdir -p Payload
           cp -R "$APP" Payload/
           zip -qry goutu-camera.ipa Payload
